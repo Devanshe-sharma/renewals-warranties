@@ -27,6 +27,8 @@ const TravelRequestSchema = new mongoose.Schema(
     employee: { type: String, required: true, trim: true },
     employeeEmail: { type: String, default: '', lowercase: true, trim: true },
     empid: { type: String, default: '' },
+    // Optional: other employees travelling on the same request.
+    coTravellers: { type: [String], default: [] },
     designation: { type: String, default: '' },
     category: { type: String, default: '' },
     dept: { type: String, default: '' },
@@ -69,6 +71,9 @@ const TravelRequestSchema = new mongoose.Schema(
     room: { type: String, default: '' },
 
     estimate: { type: Number, default: 0 },
+    // Petty cash (advance) asked for with this trip: Yes/No, and how much.
+    pettyCash: { type: String, enum: ['Yes', 'No'], default: 'No' },
+    pettyCashAmount: { type: Number, default: 0 },
     remarks: { type: String, default: '' },
 
     // ── Workflow ──
@@ -85,6 +90,9 @@ const TravelRequestSchema = new mongoose.Schema(
     adminActionBy: { type: String, default: '' },
     adminActionByEmail: { type: String, default: '' },
     bookingDetails: { type: String, default: '' },
+    bookingCost: { type: Number, default: null }, // actual amount spent, entered by Admin
+    // Tickets / hotel vouchers uploaded via /api/uploads.
+    bookingAttachments: [{ _id: false, name: String, url: String }],
     adminRemarks: { type: String, default: '' },
 
     // ── Scoring (negative points) ──

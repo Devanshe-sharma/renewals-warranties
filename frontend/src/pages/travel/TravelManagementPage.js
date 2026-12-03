@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import Navbar, { NavbarButton } from "../../components/navbar";
 import Modal from "../../components/Modal";
 import { UserContext } from "../../context/UserContext";
-import { travelApi, errorMessage, fmtDate, fmtDateTime } from "./travelStore";
+import { API, travelApi, errorMessage, fmtDate, fmtDateTime } from "./travelStore";
 
 const STATUSES = ["Pending Manager Approval", "Rejected by Manager", "Pending Admin Booking", "Booked", "Cancelled by Admin"];
 
@@ -78,6 +78,7 @@ export default function TravelManagementPage({ onNew }) {
   const [pendingCounts, setPendingCounts] = useState({ approvals: 0, admin: 0 });
   const [scores, setScores] = useState(null);
   const [action, setAction] = useState(null); // { kind: 'manager'|'admin', trip }
+  const [detail, setDetail] = useState(null); // trip shown in the details popup
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -110,7 +111,7 @@ export default function TravelManagementPage({ onNew }) {
     return rows.filter(
       (t) =>
         (status === "All Statuses" || t.status === status) &&
-        (!q || [t.travel_id, t.employee, t.empid, t.dept, t.from, t.to, t.manager, t.eventName].join(" ").toLowerCase().includes(q))
+        (!q || [t.travel_id, t.employee, ...(t.coTravellers || []), t.empid, t.dept, t.from, t.to, t.manager, t.eventName].join(" ").toLowerCase().includes(q))
     );
   }, [rows, search, status]);
 
@@ -179,9 +180,14 @@ export default function TravelManagementPage({ onNew }) {
                   </thead>
                   <tbody>
                     {list.map((t) => (
-                      <tr key={t._id}>
+                      <tr key={t._id} className="travel-row" title="Click to view full details" onClick={() => setDetail(t)}>
                         <td style={{ ...s.td, fontWeight: 700, whiteSpace: "nowrap" }}>{t.travel_id}</td>
-                        <td style={s.td}>{t.employee}{t.empid && <div style={s.sub}>{t.empid}</div>}</td>
+                        <td style={s.td}>
+                          {t.employee}{t.empid && <div style={s.sub}>{t.empid}</div>}
+                          {t.coTravellers?.length > 0 && (
+                            <div style={s.sub} title={t.coTravellers.join(", ")}>+ {t.coTravellers.length} more: {t.coTravellers.join(", ")}</div>
+                          )}
+                        </td>
                         <td style={{ ...s.td, whiteSpace: "nowrap" }}>{t.category || "—"}{t.designation && <div style={s.sub}>{t.designation}</div>}</td>
                         <td style={s.td}>{t.dept}</td>
                         <td style={s.td}>{t.from} → {t.to}</td>
@@ -196,7 +202,12 @@ export default function TravelManagementPage({ onNew }) {
                         <td style={s.td}>
                           {t.hotel === "Yes" ? <>{t.hotelAddress || "—"}<div style={s.sub}>{fmtDate(t.checkin)} – {fmtDate(t.checkout)}</div></> : <span style={s.sub}>Not required</span>}
                         </td>
-                        <td style={{ ...s.td, whiteSpace: "nowrap" }}>{money(t.estimate)}</td>
+                        <td style={{ ...s.td, whiteSpace: "nowrap" }}>
+                          {money(t.estimate)}
+                          {t.bookingCost != null && (
+                            <div style={{ ...s.sub, color: t.bookingCost > t.estimate ? "#b91c1c" : "#166534" }}>Actual {money(t.bookingCost)}</div>
+                          )}
+                        </td>
                         <td style={s.td}>
                           {t.eventName ? (
                             <>
@@ -221,17 +232,17 @@ export default function TravelManagementPage({ onNew }) {
                               {t.adminDelayDays > 0 && <div style={{ ...s.sub, color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · score {t.adminScore}</div>}
                               {t.adminEscalatedAt && <div style={{ ...s.sub, color: "#b91c1c" }}>Escalated</div>}
                               {t.bookingDetails && <div style={s.sub}>{t.bookingDetails}</div>}
+                              {(t.bookingAttachments || []).map((a) => (
+                                <div key={a.url} style={s.sub}>
+                                  📎 <a href={`${API}${a.url}`} target="_blank" rel="noreferrer" style={{ color: "#1976d2" }} onClick={(e) => e.stopPropagation()}>{a.name}</a>
+                                </div>
+                              ))}
                             </>
                           ) : <span style={s.sub}>—</span>}
                         </td>
                         <td style={{ ...s.td, whiteSpace: "nowrap" }}>{fmtDate(t.createdAt)}</td>
-                        <td style={s.td}>
-                          {t.status === "Pending Manager Approval" && tab === "approvals" && (
-                            <button style={s.btn("#1976d2")} onClick={() => setAction({ kind: "manager", trip: t })}>Approve / Reject</button>
-                          )}
-                          {t.status === "Pending Admin Booking" && isAdmin && tab !== "mine" && (
-                            <button style={s.btn("#16a34a")} onClick={() => setAction({ kind: "admin", trip: t })}>Book / Cancel</button>
-                          )}
+                        <td style={s.td} onClick={(e) => e.stopPropagation()}>
+                          <ActionButton t={t} tab={tab} isAdmin={isAdmin} onAction={setAction} />
                         </td>
                       </tr>
                     ))}
@@ -254,15 +265,154 @@ export default function TravelManagementPage({ onNew }) {
         )}
       </div>
 
+      <style>{`.travel-row { cursor: pointer; } .travel-row:hover td { background: #f5f9ff; }`}</style>
+
+      {detail && !action && (
+        <DetailsModal
+          t={detail}
+          action={<ActionButton t={detail} tab={tab} isAdmin={isAdmin} onAction={setAction} />}
+          onClose={() => setDetail(null)}
+        />
+      )}
+
       {action && (
         <ActionModal
           action={action}
           token={token}
           onClose={() => setAction(null)}
-          onDone={() => { setAction(null); load(); }}
+          onDone={() => { setAction(null); setDetail(null); load(); }}
         />
       )}
     </div>
+  );
+}
+
+function ActionButton({ t, tab, isAdmin, onAction }) {
+  if (t.status === "Pending Manager Approval" && tab === "approvals")
+    return <button style={s.btn("#1976d2")} onClick={() => onAction({ kind: "manager", trip: t })}>Approve / Reject</button>;
+  if (t.status === "Pending Admin Booking" && isAdmin && tab !== "mine")
+    return <button style={s.btn("#16a34a")} onClick={() => onAction({ kind: "admin", trip: t })}>Book / Cancel</button>;
+  return null;
+}
+
+// Read-only view of everything on a request, opened by clicking a table row.
+function DetailsModal({ t, action, onClose }) {
+  const Section = ({ title, children }) => (
+    <div style={{ marginTop: 16 }}>
+      <div style={{ fontSize: 11, fontWeight: 800, color: "#6b7280", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 }}>{title}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "8px 16px" }}>{children}</div>
+    </div>
+  );
+  const F = ({ label, children, wide }) =>
+    children === "" || children == null ? null : (
+      <div style={wide ? { gridColumn: "1 / -1" } : undefined}>
+        <div style={{ fontSize: 11, color: "#6b7280" }}>{label}</div>
+        <div style={{ fontSize: 13, color: "#111827", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{children}</div>
+      </div>
+    );
+
+  return (
+    <Modal open onClose={onClose} maxWidth={760}>
+      <div style={{ padding: 24, maxHeight: "85vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <h3 style={{ margin: 0, fontSize: 18 }}>{t.travel_id}</h3>
+          <Badge kind={statusKind(t.status)}>{t.status}</Badge>
+        </div>
+        <div style={{ fontSize: 13, color: "#4b5563", marginTop: 4 }}>
+          {t.from} → {t.to} · Requested {fmtDateTime(t.createdAt)}
+        </div>
+
+        <Section title="Employee">
+          <F label="Name">{t.employee}{t.empid ? ` (${t.empid})` : ""}</F>
+          <F label="Other employees travelling">{t.coTravellers?.length ? t.coTravellers.join(", ") : null}</F>
+          <F label="Email">{t.employeeEmail}</F>
+          <F label="Designation / Category">{[t.designation, t.category].filter(Boolean).join(" · ")}</F>
+          <F label="Department">{t.dept}</F>
+          <F label="Purpose" wide>{t.purpose}</F>
+        </Section>
+
+        <Section title="Journey">
+          <F label="Journey type">{[t.journeyType, t.bookingType].filter(Boolean).join(" · ")}</F>
+          <F label="Departure">{fmtDate(t.outDate)}{t.outTime ? ` · ${t.outTime}` : ""}</F>
+          <F label="Mode">{[t.outMode, t.railEntitlement].filter(Boolean).join(" · ")}</F>
+          <F label="Return">
+            {t.returnRequired === "Yes"
+              ? `${t.returnFrom || t.to} → ${t.returnTo || t.from} · ${fmtDate(t.returnDate)}${t.returnTime ? ` · ${t.returnTime}` : ""}${t.returnMode ? ` · ${t.returnMode}` : ""}`
+              : "Not required"}
+          </F>
+        </Section>
+
+        <Section title="Hotel">
+          {t.hotel === "Yes" ? (
+            <>
+              <F label="Address">{t.hotelAddress || "—"}</F>
+              <F label="Stay">{fmtDate(t.checkin)} – {fmtDate(t.checkout)}{t.nights ? ` · ${t.nights} night(s)` : ""}</F>
+              <F label="Room">{t.room}</F>
+            </>
+          ) : <F label="Hotel">Not required</F>}
+        </Section>
+
+        <Section title="Cost">
+          <F label="Estimate">{money(t.estimate)}</F>
+          <F label="Petty Cash">{t.pettyCash === "Yes" ? `Yes — ${money(t.pettyCashAmount)}` : "Not required"}</F>
+          <F label="Actual booking cost">
+            {t.bookingCost != null ? (
+              <span style={{ color: t.bookingCost > t.estimate ? "#b91c1c" : "#166534", fontWeight: 700 }}>
+                {money(t.bookingCost)}
+                {t.bookingCost !== t.estimate && ` (${t.bookingCost > t.estimate ? "+" : "−"}${money(Math.abs(t.bookingCost - t.estimate))})`}
+              </span>
+            ) : "—"}
+          </F>
+          <F label="Employee remarks" wide>{t.remarks}</F>
+        </Section>
+
+        {t.eventName && (
+          <Section title="Event">
+            <F label="Event">{t.eventName}</F>
+            <F label="Event date">{fmtDate(t.eventDate)}</F>
+            <F label="Event → request">{t.eventLagDays === 0 ? "Same day" : `${t.eventLagDays} day(s)`}</F>
+            <F label="Late score"><Score value={t.employeeScore || 0} /></F>
+          </Section>
+        )}
+
+        <Section title="Manager approval">
+          <F label="Approving manager">{t.manager}{t.managerEmail ? ` · ${t.managerEmail}` : ""}</F>
+          <F label="Action">{t.managerActionAt ? `${t.managerActionBy || t.manager} · ${fmtDateTime(t.managerActionAt)}` : "Pending"}</F>
+          <F label="Remarks" wide>{t.managerRemarks}</F>
+        </Section>
+
+        {t.adminDueAt && (
+          <Section title="Admin booking">
+            <F label="Due by">{fmtDateTime(t.adminDueAt)}</F>
+            <F label="Action">{t.adminActionAt ? `${t.adminActionBy} · ${fmtDateTime(t.adminActionAt)}` : "Pending"}</F>
+            {t.adminDelayDays > 0 && <F label="Delay"><span style={{ color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · score {t.adminScore}</span></F>}
+            <F label="Booking details" wide>{t.bookingDetails}</F>
+            {(t.bookingAttachments || []).length > 0 && (
+              <F label="Attachments" wide>
+                {t.bookingAttachments.map((a) => (
+                  <div key={a.url}>📎 <a href={`${API}${a.url}`} target="_blank" rel="noreferrer" style={{ color: "#1976d2" }}>{a.name}</a></div>
+                ))}
+              </F>
+            )}
+            <F label="Admin remarks" wide>{t.adminRemarks}</F>
+          </Section>
+        )}
+
+        {(t.activity || []).length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, color: "#6b7280", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 }}>Activity</div>
+            {t.activity.map((a, i) => (
+              <div key={i} style={{ fontSize: 12, padding: "6px 0", borderTop: i ? "1px solid #f3f4f6" : 0 }}>
+                <b style={{ textTransform: "capitalize" }}>{a.action}</b> · {a.by_name || "System"} · <span style={{ color: "#6b7280" }}>{fmtDateTime(a.at)}</span>
+                {a.message && <div style={{ color: "#4b5563", whiteSpace: "pre-wrap" }}>{a.message}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {action && <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>{action}</div>}
+      </div>
+    </Modal>
   );
 }
 
@@ -270,8 +420,32 @@ function ActionModal({ action, token, onClose, onDone }) {
   const { kind, trip: t } = action;
   const [remarks, setRemarks] = useState("");
   const [bookingDetails, setBookingDetails] = useState("");
+  const [bookingCost, setBookingCost] = useState("");
+  const [attachments, setAttachments] = useState([]); // [{ name, url }]
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const addFiles = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    setUploading(true);
+    setError("");
+    for (const file of files) {
+      try {
+        const body = new FormData();
+        body.append("file", file);
+        const res = await fetch(`${API}/api/uploads`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) setAttachments((a) => [...a, { name: data.name, url: data.url }]);
+        else setError(data.message || (res.status === 413 ? `${file.name} is larger than 10 MB` : `Could not upload ${file.name}`));
+      } catch {
+        setError(`Could not upload ${file.name}`);
+      }
+    }
+    setUploading(false);
+  };
 
   const submit = async (choice) => {
     setBusy(true);
@@ -279,7 +453,7 @@ function ActionModal({ action, token, onClose, onDone }) {
     const r =
       kind === "manager"
         ? await travelApi(token, `/requests/${t._id}/manager-decision`, { method: "POST", body: { decision: choice, remarks } })
-        : await travelApi(token, `/requests/${t._id}/admin-action`, { method: "POST", body: { action: choice, bookingDetails, remarks } });
+        : await travelApi(token, `/requests/${t._id}/admin-action`, { method: "POST", body: { action: choice, bookingDetails, bookingCost, remarks, attachments } });
     setBusy(false);
     if (r.ok) onDone();
     else setError(errorMessage(r, "Could not save"));
@@ -307,8 +481,41 @@ function ActionModal({ action, token, onClose, onDone }) {
 
         {kind === "admin" && (
           <>
-            <label style={s.label}>Booking details (PNR / ticket / hotel confirmation) — required to book</label>
+            <label style={s.label}>Booking details (PNR / ticket / hotel confirmation) — details or attachment required to book</label>
             <textarea style={{ ...s.input, minHeight: 80 }} value={bookingDetails} onChange={(e) => setBookingDetails(e.target.value)} />
+
+            <label style={s.label}>Booking cost (₹) — required to book</label>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <input type="number" min="0" step="1" inputMode="decimal" placeholder="Actual amount spent"
+                style={{ ...s.input, flex: "0 0 200px", width: 200 }} value={bookingCost} onChange={(e) => setBookingCost(e.target.value)} />
+              <span style={s.sub}>
+                Estimate {money(t.estimate)}
+                {bookingCost !== "" && +bookingCost > +t.estimate && (
+                  <b style={{ color: "#b91c1c" }}> · {money(bookingCost - t.estimate)} over</b>
+                )}
+              </span>
+            </div>
+
+            <label style={s.label}>Attachments (tickets, hotel voucher — max 10 MB each)</label>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <label style={{ ...s.btn("#eef2ff", "#3730a3"), border: "1px dashed #a5b4fc", padding: "8px 12px", opacity: uploading || busy ? 0.6 : 1 }}>
+                📎 {uploading ? "Uploading..." : "Add files"}
+                <input type="file" multiple hidden disabled={uploading || busy} onChange={addFiles}
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt" />
+              </label>
+              {!attachments.length && !uploading && <span style={s.sub}>No files attached</span>}
+            </div>
+            {attachments.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                {attachments.map((a, i) => (
+                  <div key={a.url} style={{ display: "flex", alignItems: "center", gap: 8, background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 8, padding: "6px 10px", fontSize: 13 }}>
+                    <a href={`${API}${a.url}`} target="_blank" rel="noreferrer" style={{ flex: 1, color: "#1976d2", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.name}</a>
+                    <button type="button" disabled={busy} title="Remove" onClick={() => setAttachments((x) => x.filter((_, j) => j !== i))}
+                      style={{ border: 0, background: "none", color: "#b91c1c", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>×</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         )}
         <label style={s.label}>Remarks {kind === "manager" ? "(required to reject)" : "(required to cancel)"}</label>
@@ -324,8 +531,8 @@ function ActionModal({ action, token, onClose, onDone }) {
             </>
           ) : (
             <>
-              <button disabled={busy} style={s.btn("#dc2626")} onClick={() => submit("cancelled")}>Cancel Request</button>
-              <button disabled={busy} style={s.btn("#16a34a")} onClick={() => submit("booked")}>Mark Booked</button>
+              <button disabled={busy || uploading} style={s.btn("#dc2626")} onClick={() => submit("cancelled")}>Cancel Request</button>
+              <button disabled={busy || uploading} style={s.btn("#16a34a")} onClick={() => submit("booked")}>Mark Booked</button>
             </>
           )}
         </div>

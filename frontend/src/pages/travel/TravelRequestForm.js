@@ -84,6 +84,7 @@ const blankForm = () => ({
   requestDate: todayISO(),
   employee: "",
   employeeEmail: "",
+  coTravellers: [], // optional: other employees travelling on this request
   empid: "",
   designation: "",
   category: "",
@@ -113,6 +114,8 @@ const blankForm = () => ({
   nights: "",
   room: "Single",
   estimate: "",
+  pettyCash: "No",
+  pettyCashAmount: "",
   remarks: "",
 });
 
@@ -381,6 +384,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
       ["estimate", "Estimated Total Budget"],
     ];
     if (askApproval) required.push(["unplannedApproved", "Is this approved?"]);
+    if (form.pettyCash === "Yes") required.push(["pettyCashAmount", "Petty Cash Amount"]);
     const missing = required.filter(([k]) => !String(form[k]).trim()).map(([, l]) => l);
     if (missing.length) {
       setError(`Please fill in: ${missing.join(", ")}`);
@@ -467,6 +471,26 @@ export default function TravelRequestForm({ onSave, onCancel }) {
                   {employeesError} — type the name instead.
                 </span>
               )}
+            </Field>
+            <Field label="Other Employees Travelling (optional)">
+              <Autocomplete
+                multiple
+                freeSolo
+                size="small"
+                options={employees.map((e) => e.name).filter((n) => n !== form.employee)}
+                loading={loadingEmployees}
+                value={form.coTravellers}
+                onChange={(_, names) =>
+                  setForm((f) => ({ ...f, coTravellers: [...new Set(names.map((n) => String(n).trim()).filter(Boolean))] }))
+                }
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder={form.coTravellers.length ? "" : "Search or type names, press Enter"}
+                    sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" } }}
+                  />
+                )}
+              />
             </Field>
             <Field label="Employee ID">{input("empid", "text", { placeholder: "Auto-filled from employee" })}</Field>
             <Field label="Designation">{input("designation", "text", { placeholder: "Auto-filled from employee" })}</Field>
@@ -588,6 +612,10 @@ export default function TravelRequestForm({ onSave, onCancel }) {
           <h3 style={s.h3}>5. Budget &amp; Remarks</h3>
           <div style={s.grid}>
             <Field label="Estimated Total Budget (₹) *">{input("estimate", "number", { min: 0, step: 1 })}</Field>
+            <Field label="Petty Cash Required?">{select("pettyCash", ["Yes", "No"])}</Field>
+            {form.pettyCash === "Yes" && (
+              <Field label="Petty Cash Amount (₹) *">{input("pettyCashAmount", "number", { min: 1, step: 1 })}</Field>
+            )}
             <Field label="Special Requirements" full>
               <textarea
                 style={{ ...s.input, minHeight: 70, resize: "vertical" }}

@@ -133,11 +133,17 @@ const FORM_FIELDS = [
   "from", "to", "outDate", "outTime", "outMode",
   "returnRequired", "returnFrom", "returnTo", "returnDate", "returnTime", "returnMode", "railEntitlement",
   "hotel", "hotelAddress", "checkin", "checkout", "nights", "room",
-  "estimate", "remarks", "eventId",
+  "estimate", "pettyCash", "pettyCashAmount", "remarks", "eventId",
 ];
 
 router.post("/requests", async (req, res) => {
   const b = pick(req.body || {}, FORM_FIELDS);
+  // Optional: other employees travelling on the same request (names only).
+  const mainName = String(b.employee || "").trim().toLowerCase();
+  b.coTravellers = [...new Set((Array.isArray(req.body?.coTravellers) ? req.body.coTravellers : [])
+    .map((n) => String(n || "").trim().slice(0, 100))
+    .filter((n) => n && n.toLowerCase() !== mainName))]
+    .slice(0, 20);
   const missing = [
     ["employee", "Employee Name"], ["manager", "Approving Manager"], ["purpose", "Business Purpose"],
     ["from", "Origin"], ["to", "Destination"], ["outDate", "Departure Date"],
@@ -176,6 +182,8 @@ router.post("/requests", async (req, res) => {
       travel_id: await nextTravelId(),
       nights: +b.nights || 0,
       estimate: +b.estimate || 0,
+      pettyCash: b.pettyCash === "Yes" ? "Yes" : "No",
+      pettyCashAmount: b.pettyCash === "Yes" ? (+b.pettyCashAmount || 0) : 0,
       departureAt: departure,
       eventId: event?.id || "",
       eventName: event?.name || "",
@@ -236,8 +244,18 @@ router.post("/requests/:id/manager-decision", async (req, res) => {
 router.post("/requests/:id/admin-action", async (req, res) => {
   if (!isTravelAdmin(req)) return fail(res, 403, "Only Admin can book travel");
   const { action, bookingDetails = "", remarks = "" } = req.body || {};
+  // Only accept files that came from our own upload endpoint.
+  const attachments = (Array.isArray(req.body?.attachments) ? req.body.attachments : [])
+    .filter((a) => a && typeof a.url === "string" && /^\/uploads\/[\w.-]+$/.test(a.url))
+    .slice(0, 10)
+    .map((a) => ({ name: String(a.name || a.url.split("/").pop()).slice(0, 200), url: a.url }));
+  const rawCost = req.body?.bookingCost;
+  const bookingCost = rawCost === "" || rawCost == null ? null : Number(rawCost);
   if (!["booked", "cancelled"].includes(action)) return fail(res, 400, "Action must be booked or cancelled");
-  if (action === "booked" && !bookingDetails.trim()) return fail(res, 400, "Enter the booking details (PNR / ticket / hotel confirmation)");
+  if (bookingCost != null && (!Number.isFinite(bookingCost) || bookingCost < 0)) return fail(res, 400, "Booking cost must be a positive amount");
+  if (action === "booked" && bookingCost == null) return fail(res, 400, "Enter the booking cost");
+  if (action === "booked" && !bookingDetails.trim() && !attachments.length)
+    return fail(res, 400, "Enter the booking details (PNR / ticket / hotel confirmation) or attach the ticket");
   if (action === "cancelled" && !remarks.trim()) return fail(res, 400, "Please give a reason for cancelling");
 
   try {
@@ -251,10 +269,12 @@ router.post("/requests/:id/admin-action", async (req, res) => {
     t.adminActionBy = req.user.name;
     t.adminActionByEmail = myEmail(req);
     t.bookingDetails = bookingDetails.trim();
+    t.bookingAttachments = attachments;
+    t.bookingCost = bookingCost;
     t.adminRemarks = remarks.trim();
     // The 2-day clock counts whichever way the admin closes it out.
     Object.assign(t, rules.adminDelay(t.adminDueAt, now));
-    t.activity.push({ by_name: req.user.name, by_email: myEmail(req), action, message: (bookingDetails || remarks).trim() });
+    t.activity.push({ by_name: req.user.name, by_email: myEmail(req), action, message: [(bookingDetails || remarks).trim(), attachments.length ? `${attachments.length} attachment(s)` : ""].filter(Boolean).join(" · ") });
     await t.save();
 
     notify(mails.sendAdminOutcome, t.toObject());

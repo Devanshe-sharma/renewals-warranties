@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const sendMail = require("../../sendMail");
 const MAIL = require("../constants/mailRecipients");
 const { describeLag, EVENT_GRACE_DAYS } = require("../../travel/travelRules");
@@ -5,6 +7,9 @@ const { describeLag, EVENT_GRACE_DAYS } = require("../../travel/travelRules");
 // Same rule as the ticket mails: the account these mails send from is never
 // a recipient.
 const EXCLUDE_EMAIL = "software.developer@briskolive.com";
+
+// backend/uploads, where /api/uploads stores files.
+const UPLOAD_DIR = path.join(__dirname, "..", "..", "..", "uploads");
 
 const APP_URL = () => (process.env.TRAVEL_APP_URL || "http://3.110.162.1:3004").replace(/\/$/, "");
 
@@ -38,6 +43,7 @@ function detailsTable(t) {
   <table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;margin-top:12px;font-size:14px">
     ${row("Travel ID", esc(t.travel_id))}
     ${row("Employee", `${esc(t.employee)}${t.empid ? ` (${esc(t.empid)})` : ""}`)}
+    ${t.coTravellers && t.coTravellers.length ? row("Other Employees Travelling", t.coTravellers.map(esc).join(", ")) : ""}
     ${row("Department / Category", `${esc(t.dept)} / ${esc(t.category || "-")}`)}
     ${row("Purpose", esc(t.purpose))}
     ${row("Route", `${esc(t.from)} → ${esc(t.to)}`)}
@@ -46,6 +52,7 @@ function detailsTable(t) {
     ${row("Hotel", t.hotel === "Yes" ? `${esc(t.hotelAddress || "-")} · ${fmtDate(t.checkin)} – ${fmtDate(t.checkout)}` : "Not required")}
     ${row("Journey / Booking Type", `${esc(t.journeyType)}${t.unplannedApproved ? ` (approved: ${esc(t.unplannedApproved)})` : ""} · ${esc(t.bookingType)}`)}
     ${row("Estimated Budget", money(t.estimate))}
+    ${row("Petty Cash", t.pettyCash === "Yes" ? `Yes — ${money(t.pettyCashAmount)}` : "Not required")}
     ${row("Related Event", t.eventName ? `${esc(t.eventName)}${t.eventDate ? ` (event date ${fmtDate(t.eventDate)})` : ""}` : "Not linked to an event")}
     ${t.eventName ? row("Event Created On", fmtDateTime(t.eventCreatedAt)) : ""}
     ${row("Travel Request Raised On", fmtDateTime(t.createdAt))}
@@ -131,15 +138,20 @@ async function sendRejectedToEmployee(t) {
 // 3. Admin booked / cancelled → Employee (manager CC'd).
 async function sendAdminOutcome(t) {
   const booked = t.status === "Booked";
+  // Ticket files go out as real mail attachments (only ones still on disk).
+  const files = (t.bookingAttachments || [])
+    .map((a) => ({ filename: a.name, path: path.join(UPLOAD_DIR, path.basename(a.url || "")) }))
+    .filter((a) => fs.existsSync(a.path));
   return sendMail({
     to: clean([t.employeeEmail]).join(",") || clean([t.managerEmail]).join(","),
     cc: clean([t.managerEmail, ...MAIL.ADMIN]),
     subject: subject(t, booked ? "Booked" : "Cancelled"),
+    attachments: files,
     html: layout(
       booked ? `Your travel has been <b>booked</b> by ${esc(t.adminActionBy || "Admin")}.` : `Your travel request was <b>cancelled</b> by ${esc(t.adminActionBy || "Admin")}.`,
       t,
       {
-        footer: `${t.bookingDetails ? `<p><b>Booking details:</b><br/>${esc(t.bookingDetails).replace(/\n/g, "<br/>")}</p>` : ""}${t.adminRemarks ? `<p><b>Admin remarks:</b> ${esc(t.adminRemarks)}</p>` : ""}${
+        footer: `${t.bookingCost != null ? `<p><b>Booking cost:</b> ${money(t.bookingCost)} (estimate ${money(t.estimate)})</p>` : ""}${t.bookingDetails ?`<p><b>Booking details:</b><br/>${esc(t.bookingDetails).replace(/\n/g, "<br/>")}</p>` : ""}${t.adminRemarks ? `<p><b>Admin remarks:</b> ${esc(t.adminRemarks)}</p>` : ""}${
           t.adminDelayDays > 0 ? `<p style="color:#b91c1c"><b>Booked ${t.adminDelayDays} day(s) after the 2-day window — Admin score ${t.adminScore}.</b></p>` : ""
         }`,
         button: { href: myLink(), label: "View My Requests" },

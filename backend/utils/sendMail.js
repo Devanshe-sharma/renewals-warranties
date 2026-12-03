@@ -18,7 +18,7 @@ transporter.verify((error, success) => {
   }
 });
 
-const sendMail = async ({ to, cc = [], subject, html }) => {
+const sendMail = async ({ to, cc = [], subject, html, attachments }) => {
   try {
 
     if (!to) {
@@ -38,6 +38,7 @@ const sendMail = async ({ to, cc = [], subject, html }) => {
       cc: Array.isArray(cc) ? cc.join(",") : cc,
       subject,
       html,
+      ...(attachments && attachments.length ? { attachments } : {}),
     };
 
     const info = await transporter.sendMail(mailOptions);
