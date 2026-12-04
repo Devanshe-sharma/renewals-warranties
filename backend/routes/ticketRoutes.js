@@ -3,6 +3,7 @@ const router = express.Router();
 
 const Ticket = require("../models/Ticket");
 const { getHrEmployees } = require("../utils/hrEmployees");
+const { reportTicketEscalation } = require("../utils/hrTicketEscalation");
 
 const sendTicketCreatedMail = require("../utils/mailer/services/sendTicketCreatedMail");
 const sendTicketStatusUpdateMail = require("../utils/mailer/services/sendTicketStatusUpdateMail");
@@ -31,6 +32,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // today, Medium needs 2+ days out, Low needs 4+ days out. Enforced here
 // (not just via the form's <input min>, which a client can bypass).
 const MIN_PLAN_DAYS_BY_PRIORITY = { Critical: 0, Medium: 2, Low: 4 };
+
+// A ticket raised with less than this much notice before its plan
+// date/time is escalated on the HR-Forms dashboard.
+const ESCALATION_NOTICE_HOURS = 24;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function minPlanDate(priority) {
   const d = new Date();
@@ -138,7 +144,7 @@ router.get("/:id", async (req, res) => {
 //
 router.post("/", async (req, res) => {
   try {
-    const { title, description, priority, attachment_link, attachment_file_url, plan_date, cc } = req.body;
+    const { title, description, priority, attachment_link, attachment_file_url, plan_date, plan_time, cc } = req.body;
 
     if (!title?.trim() || !description?.trim()) {
       return res.status(400).json({
@@ -147,9 +153,26 @@ router.post("/", async (req, res) => {
       });
     }
 
+    const now = new Date();
+    let planAt = null;
+
     if (plan_date) {
+      // The form sends plan_date as the combined date + time instant.
+      planAt = new Date(plan_date);
+      if (Number.isNaN(planAt.getTime()) || !TIME_RE.test(plan_time || "")) {
+        return res.status(400).json({
+          success: false,
+          message: "Please pick both a plan date and a plan time",
+        });
+      }
+      if (planAt <= now) {
+        return res.status(400).json({
+          success: false,
+          message: "The plan date and time must be in the future",
+        });
+      }
       const min = minPlanDate(priority);
-      if (new Date(plan_date) < min) {
+      if (planAt < min) {
         return res.status(400).json({
           success: false,
           message: `For ${priority || "this"} priority, the plan date can't be earlier than ${min.toLocaleDateString("en-IN")}`,
@@ -157,13 +180,18 @@ router.post("/", async (req, res) => {
       }
     }
 
+    const shortNotice =
+      !!planAt && planAt - now < ESCALATION_NOTICE_HOURS * 60 * 60 * 1000;
+
     const ticket = await Ticket.create({
       title: title.trim(),
       description: description.trim(),
       priority,
       attachment_link: attachment_link || "",
       attachment_file_url: attachment_file_url || "",
-      plan_date: plan_date || null,
+      plan_date: planAt,
+      plan_time: planAt ? plan_time : "",
+      short_notice: shortNotice,
       cc: normalizeCc(cc),
       raised_by_id: req.user.id,
       raised_by_name: req.user.name,
@@ -178,6 +206,14 @@ router.post("/", async (req, res) => {
         },
       ],
     });
+
+    // Short-notice tickets are escalated on the HR-Forms dashboard only.
+    // Fire-and-forget: the hourly cron retries if HR-Forms is unreachable.
+    if (shortNotice) {
+      reportTicketEscalation(ticket).catch((err) =>
+        console.error(`HR escalation for ${ticket.ticket_id} failed:`, err.message)
+      );
+    }
 
     const mailTicket = ticket.attachment_file_url
       ? {

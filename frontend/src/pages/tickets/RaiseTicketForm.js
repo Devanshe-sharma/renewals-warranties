@@ -20,7 +20,10 @@ const minPlanDate = (priority) => {
   return toISODate(d);
 };
 
-const BLANK = { title: "", description: "", priority: "Medium", attachment_link: "", plan_date: "" };
+// Plan date + time as an instant in the browser's local time zone.
+const planInstant = (date, time) => (date && time ? new Date(`${date}T${time}`) : null);
+
+const BLANK = { title: "", description: "", priority: "Medium", attachment_link: "", plan_date: "", plan_time: "" };
 
 export default function RaiseTicketForm({ onSave, onCancel }) {
   const { token } = useContext(UserContext);
@@ -87,6 +90,17 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
       return;
     }
 
+    if (form.plan_date && !form.plan_time) {
+      setError("Please pick a plan time as well as a plan date");
+      return;
+    }
+
+    const planAt = planInstant(form.plan_date, form.plan_time);
+    if (planAt && planAt <= new Date()) {
+      setError("The plan date and time must be in the future");
+      return;
+    }
+
     setSaving(true);
     setError("");
 
@@ -99,6 +113,8 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
         },
         body: JSON.stringify({
           ...form,
+          plan_date: planAt ? planAt.toISOString() : "",
+          plan_time: planAt ? form.plan_time : "",
           cc: cc.map((c) => c.email),
           attachment_file_url: file ? file.url : "",
         }),
@@ -161,14 +177,22 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             ))}
           </select>
 
-          <label style={labelStyle}>Plan Date (optional)</label>
-          <input
-            type="date"
-            value={form.plan_date}
-            min={minPlanDate(form.priority)}
-            onChange={(e) => set("plan_date", e.target.value)}
-            style={inputStyle}
-          />
+          <label style={labelStyle}>Plan Date &amp; Time (optional)</label>
+          <div style={{ display: "flex", gap: 10 }}>
+            <input
+              type="date"
+              value={form.plan_date}
+              min={minPlanDate(form.priority)}
+              onChange={(e) => set("plan_date", e.target.value)}
+              style={inputStyle}
+            />
+            <input
+              type="time"
+              value={form.plan_time}
+              onChange={(e) => set("plan_time", e.target.value)}
+              style={{ ...inputStyle, maxWidth: 180 }}
+            />
+          </div>
           <span style={hintStyle}>
             {form.priority === "Critical"
               ? "Critical tickets can be planned for today."

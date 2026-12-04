@@ -1,6 +1,7 @@
 require('dotenv').config();
 require("./cron/renewalReminderCron");
 require("./cron/travelEscalationCron");
+require("./cron/ticketEscalationCron");
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');

@@ -23,6 +23,16 @@ const STATUS_COLORS = {
 const PENDING_STATUSES = ["Open", "In Progress"];
 const DONE_STATUSES = ["Resolved", "Closed"];
 
+// Plan date, plus the time when the raiser picked one (older tickets are date-only).
+const formatPlan = (t) => {
+  if (!t.plan_date) return "—";
+  const d = new Date(t.plan_date);
+  const date = d.toLocaleDateString("en-IN");
+  return t.plan_time
+    ? `${date}, ${d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`
+    : date;
+};
+
 // Full ticket access — the fixed ticket mailbox, the portal admin, and
 // anyone HR-Forms reports as Admin or Management. Must match isTicketAdmin
 // in backend/routes/ticketRoutes.js.
@@ -232,7 +242,7 @@ export default function TicketsPage({ mineOnly = false }) {
                       {ticket.description}
                     </td>
                     <td style={cell} onClick={() => setSelectedId(ticket._id)}>
-                      {ticket.plan_date ? new Date(ticket.plan_date).toLocaleDateString("en-IN") : "—"}
+                      {formatPlan(ticket)}
                     </td>
                     {!showAdminColumns && tab === "done" && (
                       <td style={{ ...cell, ...descCell }} onClick={() => setSelectedId(ticket._id)} title={ticket.remarks}>
@@ -354,7 +364,7 @@ function TicketDetail({ ticket, isAdmin, isRaiser, onCloseRequest, followupMessa
           <span><b>CC:</b> {ticket.cc.join(", ")}</span>
         )}
         {ticket.plan_date && (
-          <span><b>Plan Date:</b> {new Date(ticket.plan_date).toLocaleDateString("en-IN")}</span>
+          <span><b>Plan Date:</b> {formatPlan(ticket)}</span>
         )}
         {ticket.done_date && (
           <span><b>Done Date:</b> {new Date(ticket.done_date).toLocaleDateString("en-IN")}</span>

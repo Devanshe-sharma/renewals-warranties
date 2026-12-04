@@ -48,7 +48,18 @@ const TicketSchema = new mongoose.Schema(
     assigned_to_name: { type: String, default: 'Admin' },
 
     // Set once by the raiser on the raise-ticket form; not editable afterward.
+    // plan_date holds the full date + time; plan_time keeps the "HH:MM" the
+    // raiser picked, so older date-only tickets don't show a made-up time.
     plan_date: { type: Date, default: null },
+    plan_time: { type: String, default: '' },
+
+    // Raised with less than 24 hours' notice before the plan date/time.
+    // Reported to the HR-Forms Escalations dashboard only — never shown in
+    // this app's UI. hr_escalated_at stays null until HR-Forms accepts it,
+    // so the hourly cron can retry (see cron/ticketEscalationCron.js).
+    short_notice: { type: Boolean, default: false },
+    hr_escalated_at: { type: Date, default: null },
+    hr_escalation_case: { type: String, default: '' },
 
     // Set only by the admin via PUT /:id/manage — when it was actually done.
     done_date: { type: Date, default: null },
