@@ -20,6 +20,11 @@ const minPlanDate = (priority) => {
   return toISODate(d);
 };
 
+// A plan date/time closer than this when the ticket is raised gets the
+// raiser escalated on the HR-Forms dashboard. Mirrors
+// ESCALATION_NOTICE_HOURS in backend/routes/ticketRoutes.js.
+const ESCALATION_NOTICE_HOURS = 24;
+
 // Plan date + time as an instant in the browser's local time zone.
 const planInstant = (date, time) => (date && time ? new Date(`${date}T${time}`) : null);
 
@@ -199,6 +204,16 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
               : `${form.priority} priority needs at least ${MIN_PLAN_DAYS_BY_PRIORITY[form.priority]} days' notice.`}
             {" "}Can't be changed once submitted.
           </span>
+          {(() => {
+            const planAt = planInstant(form.plan_date, form.plan_time);
+            const hoursLeft = planAt ? (planAt - new Date()) / 3600000 : null;
+            return hoursLeft !== null && hoursLeft > 0 && hoursLeft < ESCALATION_NOTICE_HOURS ? (
+              <div style={escalationWarning} role="alert">
+                ⚠️ This plan time is less than {ESCALATION_NOTICE_HOURS} hours away. If you submit,
+                an escalation will be raised against you with HR.
+              </div>
+            ) : null;
+          })()}
 
           <label style={labelStyle}>Attachment Link (optional)</label>
           <input
@@ -277,6 +292,17 @@ const hintStyle = {
   fontSize: 13,
   color: "#4B5563",
   marginTop: 4,
+};
+
+const escalationWarning = {
+  fontSize: 13,
+  fontWeight: 600,
+  color: "#B91C1C",
+  background: "#FEF2F2",
+  border: "1px solid #FCA5A5",
+  borderRadius: 8,
+  padding: "10px 12px",
+  marginTop: 6,
 };
 
 const removeFileBtn = {
