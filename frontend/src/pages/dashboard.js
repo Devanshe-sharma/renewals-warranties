@@ -1581,6 +1581,28 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
   );
 });
 
+  // Active list: Overdue first, then Due, then Not Yet Due. Within each
+  // group, earliest deadline first — i.e. longest-overdue / soonest-due on
+  // top. Uses the same deadline computeStatus() uses (the latest renewal
+  // event's new expiry if renewed, else the item's end date); items with
+  // no date go last in their group.
+  if (tab === "active") {
+    const STATUS_ORDER = { overdue: 0, due: 1, not_yet_due: 2 };
+    const deadline = (r) => {
+      const ev = latestEventMap[r.id];
+      const d = ev && ev.renewal_required === "Yes" ? ev.new_expiry_date : r.endDate;
+      const t = d ? new Date(d).getTime() : NaN;
+      return Number.isNaN(t) ? Infinity : t;
+    };
+    visible.sort((a, b) => {
+      const sa = STATUS_ORDER[computeStatus(a, latestEventMap[a.id] ?? null)] ?? 3;
+      const sb = STATUS_ORDER[computeStatus(b, latestEventMap[b.id] ?? null)] ?? 3;
+      if (sa !== sb) return sa - sb;
+      const da = deadline(a), db = deadline(b);
+      return da === db ? 0 : da < db ? -1 : 1;
+    });
+  }
+
   if (loading) {
     return (
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "60vh", flexDirection: "column", gap: 16 }}>
