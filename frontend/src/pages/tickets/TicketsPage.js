@@ -1,9 +1,14 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
-import Navbar from "../../components/navbar";
+import Navbar, { NavbarButton } from "../../components/navbar";
 import Modal from "../../components/Modal";
 import RaiseTicketForm from "./RaiseTicketForm";
 import CcPicker from "./CcPicker";
 import { UserContext } from "../../context/UserContext";
+import { ticketScore, formatTurnaround } from "./ticketScore";
+import {
+  StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
+  matchesSearch, inDateRange, uniqueValues,
+} from "../../components/ListControls";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 
@@ -22,16 +27,44 @@ const STATUS_COLORS = {
 
 const PENDING_STATUSES = ["Open", "In Progress"];
 const DONE_STATUSES = ["Resolved", "Closed"];
+const PRIORITIES = ["Low", "Medium", "Critical"];
 
-// Plan date, plus the time when the raiser picked one (older tickets are date-only).
+// Summary cards double as quick filters. "pending" (the old Pending tab) is
+// the default view; "all" shows every ticket.
+const QUICK_FILTERS = {
+  all: () => true,
+  pending: (t) => PENDING_STATUSES.includes(t.status),
+  open: (t) => t.status === "Open",
+  inProgress: (t) => t.status === "In Progress",
+  done: (t) => DONE_STATUSES.includes(t.status),
+  overdue: (t) => ticketScore(t).label === "Overdue",
+  inTime: (t) => ticketScore(t).label === "Closed (In Time)",
+  late: (t) => ticketScore(t).label === "Closed Late",
+};
+
+const fmtDateTime = (d) =>
+  d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "2-digit", hour: "numeric", minute: "2-digit" }) : "—";
+
+// Action Needed By, plus the time when the raiser picked one (older tickets are date-only).
 const formatPlan = (t) => {
   if (!t.plan_date) return "—";
-  const d = new Date(t.plan_date);
-  const date = d.toLocaleDateString("en-IN");
-  return t.plan_time
-    ? `${date}, ${d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`
-    : date;
+  return t.plan_time ? fmtDateTime(t.plan_date) : new Date(t.plan_date).toLocaleDateString("en-IN");
 };
+
+const SCORE_COLORS = {
+  "Closed (In Time)": { bg: "#D1FAE5", color: "#065F46" },
+  "Closed Late": { bg: "#FEE2E2", color: "#991B1B" },
+  Overdue: { bg: "#FEE2E2", color: "#991B1B" },
+};
+
+function ScoreBadge({ ticket }) {
+  const { label, score } = ticketScore(ticket);
+  const colors = SCORE_COLORS[label] || STATUS_COLORS[label] || STATUS_COLORS.Closed;
+  return <span style={{ ...badge, ...colors, whiteSpace: "nowrap" }}>{label}{score !== null ? `; ${score}` : ""}</span>;
+}
+
+const ASSIGNEE_STATUSES = ["Open", "In Progress", "Closed"];
+const withDesignation = (name, designation) => (designation ? `${name} (${designation})` : name);
 
 // Full ticket access — the fixed ticket mailbox, the portal admin, and
 // anyone HR-Forms reports as Admin or Management. Must match isTicketAdmin
@@ -49,7 +82,12 @@ export default function TicketsPage({ mineOnly = false }) {
   const showAdminColumns = isAdmin && !mineOnly;
 
   const [tickets, setTickets] = useState([]);
-  const [tab, setTab] = useState("pending"); // "pending" | "done"
+  const [quick, setQuick] = useState("pending"); // key of QUICK_FILTERS
+  const [search, setSearch] = useState("");
+  const [priorityF, setPriorityF] = useState("all");
+  const [raisedByF, setRaisedByF] = useState("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -59,9 +97,10 @@ export default function TicketsPage({ mineOnly = false }) {
   const [closeCc, setCloseCc] = useState([]);
   const [closing, setClosing] = useState(false);
 
-  const [followupMessage, setFollowupMessage] = useState("");
-  const [sendingFollowup, setSendingFollowup] = useState(false);
-  const [followupNotice, setFollowupNotice] = useState("");
+  const [updateStatus, setUpdateStatus] = useState("");
+  const [updateRemark, setUpdateRemark] = useState("");
+  const [sendingUpdate, setSendingUpdate] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState("");
 
   const authHeaders = {
     "Content-Type": "application/json",
@@ -91,24 +130,54 @@ export default function TicketsPage({ mineOnly = false }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const counts = useMemo(() => ({
-    pending: tickets.filter((t) => PENDING_STATUSES.includes(t.status)).length,
-    done: tickets.filter((t) => DONE_STATUSES.includes(t.status)).length,
-  }), [tickets]);
+  const counts = useMemo(() => {
+    const c = {};
+    Object.entries(QUICK_FILTERS).forEach(([k, fn]) => { c[k] = tickets.filter(fn).length; });
+    return c;
+  }, [tickets]);
+
+  const statCards = [
+    // Just the cards that matter; Open / In Progress / Closed are still
+    // reachable via the Pending card and the Status & Score column.
+    { key: "all", label: "Total", value: counts.all, accent: "#6B7280" },
+    { key: "pending", label: "Pending", value: counts.pending, accent: "#2563EB", sub: "Open + In Progress" },
+    { key: "overdue", label: "Overdue", value: counts.overdue, accent: "#DC2626", sub: "Open past Action Needed By" },
+    { key: "inTime", label: "Closed (In Time)", value: counts.inTime, accent: "#059669" },
+    { key: "late", label: "Closed Late", value: counts.late, accent: "#991B1B" },
+  ];
+
+  const raisedByOptions = useMemo(() => uniqueValues(tickets, "raised_by_name"), [tickets]);
 
   const filteredTickets = useMemo(() => {
-    const statuses = tab === "pending" ? PENDING_STATUSES : DONE_STATUSES;
+    const quickFn = QUICK_FILTERS[quick] || QUICK_FILTERS.all;
     return tickets
-      .filter((t) => statuses.includes(t.status))
+      .filter((t) =>
+        quickFn(t) &&
+        (priorityF === "all" || t.priority === priorityF) &&
+        (raisedByF === "all" || t.raised_by_name === raisedByF) &&
+        inDateRange(t.createdAt, dateFrom, dateTo) &&
+        matchesSearch(search, t.ticket_id, t.title, t.description, t.raised_by_name, t.assigned_to_name, (t.cc || []).join(" "))
+      )
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  }, [tickets, tab]);
+  }, [tickets, quick, priorityF, raisedByF, dateFrom, dateTo, search]);
+
+  const anyFilter = quick !== "all" || !!search || priorityF !== "all" || raisedByF !== "all" || !!dateFrom || !!dateTo;
+  const clearFilters = () => {
+    setQuick("all");
+    setSearch("");
+    setPriorityF("all");
+    setRaisedByF("all");
+    setDateFrom("");
+    setDateTo("");
+  };
 
   const selectedTicket = tickets.find((t) => t._id === selectedId) || null;
   const closeTicket = tickets.find((t) => t._id === closeTicketId) || null;
 
   useEffect(() => {
-    setFollowupMessage("");
-    setFollowupNotice("");
+    setUpdateStatus("");
+    setUpdateRemark("");
+    setUpdateNotice("");
   }, [selectedId]);
 
   const openCloseConfirm = (ticket) => {
@@ -123,12 +192,12 @@ export default function TicketsPage({ mineOnly = false }) {
     setClosing(true);
 
     try {
-      const res = await fetch(`${API}/api/tickets/${closeTicket._id}/manage`, {
-        method: "PUT",
+      const res = await fetch(`${API}/api/tickets/${closeTicket._id}/updates`, {
+        method: "POST",
         headers: authHeaders,
         body: JSON.stringify({
           status: "Closed",
-          remarks: closeRemarks.trim(),
+          remark: closeRemarks.trim(),
           cc: closeCc.map((c) => c.email),
         }),
       });
@@ -148,31 +217,34 @@ export default function TicketsPage({ mineOnly = false }) {
     }
   };
 
-  const handleSendFollowup = async () => {
-    if (!selectedTicket || !followupMessage.trim()) return;
-    setSendingFollowup(true);
-    setFollowupNotice("");
+  // Status + Remark — anyone on the ticket can add a remark; only the
+  // assignee side (admins) can change the status. Emailed into the thread.
+  const handleSendUpdate = async () => {
+    if (!selectedTicket || (!updateStatus && !updateRemark.trim())) return;
+    setSendingUpdate(true);
+    setUpdateNotice("");
 
     try {
-      const res = await fetch(`${API}/api/tickets/${selectedTicket._id}/followup`, {
+      const res = await fetch(`${API}/api/tickets/${selectedTicket._id}/updates`, {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ message: followupMessage.trim() }),
+        body: JSON.stringify({ status: updateStatus, remark: updateRemark.trim() }),
       });
 
       const data = await res.json();
 
       if (data.success) {
-        setFollowupMessage("");
-        setFollowupNotice("Reminder sent to admin.");
+        setUpdateStatus("");
+        setUpdateRemark("");
+        setUpdateNotice("Update added and emailed to everyone on the ticket.");
         fetchTickets();
       } else {
-        setFollowupNotice(data.message || "Failed to send follow-up");
+        setUpdateNotice(data.message || "Failed to add update");
       }
     } catch (err) {
-      setFollowupNotice(err.message);
+      setUpdateNotice(err.message);
     } finally {
-      setSendingFollowup(false);
+      setSendingUpdate(false);
     }
   };
 
@@ -182,81 +254,85 @@ export default function TicketsPage({ mineOnly = false }) {
         title={mineOnly ? "My Tickets" : "Tickets"}
         subtitle={mineOnly ? "Tickets you've raised" : (isAdmin ? "Manage all raised tickets" : "Your raised tickets")}
         breadcrumb={[{ label: mineOnly ? "My Tickets" : "Tickets" }]}
+        actions={<NavbarButton onClick={() => setRaiseOpen(true)} icon="+" label="Raise Ticket" />}
       />
 
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: 20 }}>
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 16 }}>
-          <button style={addBtn} onClick={() => setRaiseOpen(true)}>
-            Raise Ticket
-          </button>
-        </div>
+      <div className="rw-page" style={{ maxWidth: 1200 }}>
+        {/* ── Summary cards (quick filters) ── */}
+        <StatCards cards={statCards} active={quick} onSelect={setQuick} />
 
-        {/* ── Tabs ── */}
-        <div style={tabBar}>
-          <button
-            style={tab === "pending" ? tabBtnActive : tabBtn}
-            onClick={() => setTab("pending")}
-          >
-            Pending ({counts.pending})
-          </button>
-          <button
-            style={tab === "done" ? tabBtnActive : tabBtn}
-            onClick={() => setTab("done")}
-          >
-            Done ({counts.done})
-          </button>
-        </div>
+        {/* ── Filters ── */}
+        <FilterBar onClear={clearFilters} showClear={anyFilter}>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder={showAdminColumns ? "Search ticket ID, title, description, raiser, CC…" : "Search ticket ID, title, description, CC…"}
+          />
+          <FilterSelect value={priorityF} onChange={setPriorityF} allLabel="All Priorities" options={PRIORITIES} />
+          {showAdminColumns && (
+            <FilterSelect value={raisedByF} onChange={setRaisedByF} allLabel="Raised by: Anyone" options={raisedByOptions} />
+          )}
+          <DateRangeFilter
+            label="Raised"
+            from={dateFrom}
+            to={dateTo}
+            onChange={(f, t) => { setDateFrom(f); setDateTo(t); }}
+          />
+        </FilterBar>
 
-        {loading && <div style={{ color: "#6B7280", marginBottom: 10 }}>Loading...</div>}
+        {loading
+          ? <div style={{ color: "#6B7280", marginBottom: 10 }}>Loading...</div>
+          : <ResultCount shown={filteredTickets.length} total={tickets.length} noun="tickets" />}
 
         {/* ── Table ── */}
         <div style={tableWrap}>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <div className="rw-table-wrap">
+            {/* Raised To (always Admin) hides on laptops, Raised At and the
+                View button on tablets (the whole row opens the ticket); on
+                phones each row becomes a card (rw-stack-table). */}
+            <table className="rw-stack-table" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ background: "#F9FAFB" }}>
-                  <TH>Timestamp</TH>
+                  <TH className="rw-col-md">Raised At</TH>
                   <TH>Priority</TH>
-                  <TH>Raised To</TH>
+                  <TH className="rw-col-lg">Raised To</TH>
                   <TH>Description</TH>
-                  <TH>Plan Date</TH>
-                  {!showAdminColumns && tab === "done" && <TH>Remarks</TH>}
+                  <TH>Action Needed By</TH>
+                  <TH>Status &amp; Score</TH>
                   {showAdminColumns && <TH>Raised By</TH>}
                   {showAdminColumns && <TH>Action</TH>}
-                  <TH>View</TH>
+                  <TH className="rw-col-md">View</TH>
                 </tr>
               </thead>
               <tbody>
                 {filteredTickets.map((ticket) => (
                   <tr key={ticket._id} style={row}>
-                    <td style={cell} onClick={() => setSelectedId(ticket._id)}>
-                      {new Date(ticket.createdAt).toLocaleString("en-IN")}
+                    <td className="rw-col-md" data-label="Raised At" style={cell} onClick={() => setSelectedId(ticket._id)}>
+                      {fmtDateTime(ticket.createdAt)}
                     </td>
-                    <td style={cell} onClick={() => setSelectedId(ticket._id)}>
+                    <td data-label="Priority" style={cell} onClick={() => setSelectedId(ticket._id)}>
                       <span style={{ ...badge, ...(PRIORITY_COLORS[ticket.priority] || {}) }}>{ticket.priority}</span>
                     </td>
-                    <td style={cell} onClick={() => setSelectedId(ticket._id)}>
+                    <td className="rw-col-lg" data-label="Raised To" style={cell} onClick={() => setSelectedId(ticket._id)}>
                       {ticket.assigned_to_name || "Admin"}
                     </td>
-                    <td style={{ ...cell, ...descCell }} onClick={() => setSelectedId(ticket._id)} title={ticket.description}>
-                      {ticket.description}
+                    <td data-label="Description" style={{ ...cell, ...descCell }} onClick={() => setSelectedId(ticket._id)} title={ticket.description}>
+                      <b style={{ color: "#1976d2", fontWeight: 600 }}>{ticket.ticket_id}</b> · {ticket.description}
                     </td>
-                    <td style={cell} onClick={() => setSelectedId(ticket._id)}>
+                    <td data-label="Action Needed By" style={{ ...cell, whiteSpace: "nowrap" }} onClick={() => setSelectedId(ticket._id)}>
                       {formatPlan(ticket)}
                     </td>
-                    {!showAdminColumns && tab === "done" && (
-                      <td style={{ ...cell, ...descCell }} onClick={() => setSelectedId(ticket._id)} title={ticket.remarks}>
-                        {ticket.remarks || "—"}
-                      </td>
-                    )}
+                    <td data-label="Status & Score" style={cell} onClick={() => setSelectedId(ticket._id)}>
+                      <ScoreBadge ticket={ticket} />
+                    </td>
                     {showAdminColumns && (
-                      <td style={cell} onClick={() => setSelectedId(ticket._id)}>
+                      <td data-label="Raised By" style={cell} onClick={() => setSelectedId(ticket._id)}>
                         {ticket.raised_by_name}
                       </td>
                     )}
                     {showAdminColumns && (
-                      <td style={cell}>
-                        {tab === "pending" ? (
+                      <td data-label="Action" style={cell}>
+                        {PENDING_STATUSES.includes(ticket.status) ? (
                           <button style={closeBtn} onClick={() => openCloseConfirm(ticket)}>
                             Close?
                           </button>
@@ -265,7 +341,7 @@ export default function TicketsPage({ mineOnly = false }) {
                         )}
                       </td>
                     )}
-                    <td style={{ ...cell, cursor: "default" }}>
+                    <td className="rw-col-md" style={{ ...cell, cursor: "default" }}>
                       <button style={viewBtn} onClick={() => setSelectedId(ticket._id)}>
                         View
                       </button>
@@ -278,7 +354,7 @@ export default function TicketsPage({ mineOnly = false }) {
 
           {!loading && filteredTickets.length === 0 && (
             <div style={{ color: "#6B7280", textAlign: "center", padding: 40 }}>
-              No tickets found.
+              {tickets.length ? "No tickets match the filters." : "No tickets found."}
             </div>
           )}
         </div>
@@ -289,13 +365,14 @@ export default function TicketsPage({ mineOnly = false }) {
           <TicketDetail
             ticket={selectedTicket}
             isAdmin={isAdmin}
-            isRaiser={selectedTicket.raised_by_id === user.id}
             onCloseRequest={() => openCloseConfirm(selectedTicket)}
-            followupMessage={followupMessage}
-            setFollowupMessage={setFollowupMessage}
-            onSendFollowup={handleSendFollowup}
-            sendingFollowup={sendingFollowup}
-            followupNotice={followupNotice}
+            updateStatus={updateStatus}
+            setUpdateStatus={setUpdateStatus}
+            updateRemark={updateRemark}
+            setUpdateRemark={setUpdateRemark}
+            onSendUpdate={handleSendUpdate}
+            sendingUpdate={sendingUpdate}
+            updateNotice={updateNotice}
           />
         )}
       </Modal>
@@ -309,11 +386,11 @@ export default function TicketsPage({ mineOnly = false }) {
 
       <Modal open={!!closeTicket} onClose={() => setCloseTicketId(null)} maxWidth={520}>
         {closeTicket && (
-          <div style={{ padding: 24 }}>
-            <h3 style={{ margin: "0 0 4px" }}>Close ticket {closeTicket.ticket_id}?</h3>
+          <div style={{ padding: "24px clamp(16px, 5vw, 24px)" }}>
+            <h3 style={{ margin: "0 0 4px", overflowWrap: "anywhere" }}>Close ticket {closeTicket.ticket_id}?</h3>
             <p style={{ margin: "0 0 14px", color: "#6B7280", fontSize: 13 }}>{closeTicket.title}</p>
 
-            <label style={labelStyle}>Remarks (optional)</label>
+            <label style={labelStyle}>Remark (optional)</label>
             <textarea
               value={closeRemarks}
               onChange={(e) => setCloseRemarks(e.target.value)}
@@ -329,7 +406,7 @@ export default function TicketsPage({ mineOnly = false }) {
               hint="They'll be CC'd on the closing email, and kept in CC for this ticket going forward."
             />
 
-            <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
               <button style={saveBtn} onClick={handleConfirmClose} disabled={closing}>
                 {closing ? "Closing..." : "Yes, close"}
               </button>
@@ -344,30 +421,39 @@ export default function TicketsPage({ mineOnly = false }) {
   );
 }
 
-function TicketDetail({ ticket, isAdmin, isRaiser, onCloseRequest, followupMessage, setFollowupMessage, onSendFollowup, sendingFollowup, followupNotice }) {
+function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdateStatus, updateRemark, setUpdateRemark, onSendUpdate, sendingUpdate, updateNotice }) {
   const isPending = PENDING_STATUSES.includes(ticket.status);
+  const updates = ticket.updates || [];
 
   return (
     <div style={body}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
         <span style={ticketIdStyle}>{ticket.ticket_id}</span>
         <span style={{ ...badge, ...(PRIORITY_COLORS[ticket.priority] || {}) }}>{ticket.priority}</span>
         <span style={{ ...badge, ...(STATUS_COLORS[ticket.status] || {}) }}>{ticket.status}</span>
+        <ScoreBadge ticket={ticket} />
       </div>
-      <h3 style={{ margin: "4px 0 12px" }}>{ticket.title}</h3>
-      <p style={{ margin: "0 0 12px", color: "#374151" }}>{ticket.description}</p>
+      <h3 style={{ margin: "4px 0 12px", overflowWrap: "anywhere" }}>{ticket.title}</h3>
+      <p style={{ margin: "0 0 12px", color: "#374151", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{ticket.description}</p>
+
+      <div style={detailGrid}>
+        <div>
+          <div><b>Raised By:</b> {withDesignation(ticket.raised_by_name, ticket.raised_by_designation)}</div>
+          <div><b>Raised At:</b> {fmtDateTime(ticket.createdAt)}</div>
+          <div><b>Action Needed By:</b> {formatPlan(ticket)}</div>
+        </div>
+        <div>
+          <div><b>Assigned To:</b> {withDesignation(ticket.assigned_to_name || "Admin", ticket.assigned_to_designation)}</div>
+          <div><b>Done By:</b> {ticket.done_date ? fmtDateTime(ticket.done_date) : "—"}</div>
+          {ticket.done_date && (
+            <div style={{ color: "#6B7280" }}>{formatTurnaround(ticket.createdAt, ticket.done_date)}</div>
+          )}
+        </div>
+      </div>
 
       <div style={metaRow}>
-        <span><b>Raised By:</b> {ticket.raised_by_name}</span>
-        <span><b>Raised To:</b> {ticket.assigned_to_name || "Admin"}</span>
         {ticket.cc?.length > 0 && (
           <span><b>CC:</b> {ticket.cc.join(", ")}</span>
-        )}
-        {ticket.plan_date && (
-          <span><b>Plan Date:</b> {formatPlan(ticket)}</span>
-        )}
-        {ticket.done_date && (
-          <span><b>Done Date:</b> {new Date(ticket.done_date).toLocaleDateString("en-IN")}</span>
         )}
         {(ticket.attachment_link || ticket.attachment_file_url) && (
           <span>
@@ -383,12 +469,6 @@ function TicketDetail({ ticket, isAdmin, isRaiser, onCloseRequest, followupMessa
         )}
       </div>
 
-      {ticket.remarks && (
-        <div style={remarksBox}>
-          <b>Doer Remarks:</b> {ticket.remarks}
-        </div>
-      )}
-
       {isAdmin && isPending && (
         <div style={{ marginBottom: 16 }}>
           <button style={closeBtn} onClick={onCloseRequest}>
@@ -397,40 +477,72 @@ function TicketDetail({ ticket, isAdmin, isRaiser, onCloseRequest, followupMessa
         </div>
       )}
 
-      {isRaiser && isPending && (
-        <>
-          <div style={{ borderTop: "1px solid #E5E7EB", margin: "4px 0 16px" }} />
-          <div style={followupBox}>
-          <div style={labelStyle}>Ask for a follow-up</div>
-          <div style={{ fontSize: 12, color: "#6B7280", marginBottom: 8 }}>
-            Send a one-off reminder email to the admin with a message — this doesn't happen automatically.
+      {/* ── Status & Remarks thread (1-to-many) ── */}
+      <div style={labelStyle}>Status &amp; Remarks</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+        {updates.length === 0 && ticket.remarks && (
+          <div style={threadEntry("Assignee")}>
+            <b>Assignee Remarks</b>
+            <div style={{ marginTop: 4, whiteSpace: "pre-wrap" }}>{ticket.remarks}</div>
           </div>
-          <textarea
-            value={followupMessage}
-            onChange={(e) => setFollowupMessage(e.target.value)}
-            rows={2}
-            placeholder="e.g. Any update on this? It's been a few days..."
-            style={{ ...inputStyle, resize: "vertical" }}
-          />
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
-            <button
-              style={saveBtn}
-              onClick={onSendFollowup}
-              disabled={sendingFollowup || !followupMessage.trim()}
-            >
-              {sendingFollowup ? "Sending..." : "Send Reminder"}
-            </button>
-            {followupNotice && <span style={{ fontSize: 12, color: "#065F46" }}>{followupNotice}</span>}
+        )}
+        {updates.length === 0 && !ticket.remarks && (
+          <div style={{ fontSize: 13, color: "#9CA3AF" }}>No remarks yet.</div>
+        )}
+        {updates.map((u) => (
+          <div key={u._id} style={threadEntry(u.author_role)}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <span>
+                <b>{u.author_role === "Requester" ? "Requester" : u.author_role === "Assignee" ? "Assignee" : "CC"}</b>
+                {" — "}{withDesignation(u.author_name, u.author_designation)}
+              </span>
+              <span style={activityTime}>{fmtDateTime(u.created_at)}</span>
+            </div>
+            {u.status && <div style={{ marginTop: 4 }}><b>Status → {u.status}</b></div>}
+            {u.remark && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{u.remark}</div>}
           </div>
-          </div>
-        </>
-      )}
+        ))}
+      </div>
+
+      <div style={updateBox}>
+        <div style={labelStyle}>Add an update</div>
+        <div style={{ fontSize: 12, color: "#6B7280", marginBottom: 8 }}>
+          {isAdmin
+            ? "Change the status and/or add a remark. It's emailed to everyone on this ticket, in the same email thread."
+            : "Add a remark or response. It's emailed to everyone on this ticket, in the same email thread."}
+        </div>
+        {isAdmin && (
+          <select value={updateStatus} onChange={(e) => setUpdateStatus(e.target.value)} style={{ ...inputStyle, marginBottom: 8 }}>
+            <option value="">Keep status ({ticket.status})</option>
+            {ASSIGNEE_STATUSES.filter((s) => s !== ticket.status).map((s) => (
+              <option key={s} value={s}>Change to: {s}</option>
+            ))}
+          </select>
+        )}
+        <textarea
+          value={updateRemark}
+          onChange={(e) => setUpdateRemark(e.target.value)}
+          rows={3}
+          placeholder="Write a remark..."
+          style={{ ...inputStyle, resize: "vertical" }}
+        />
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
+          <button
+            style={saveBtn}
+            onClick={onSendUpdate}
+            disabled={sendingUpdate || (!updateStatus && !updateRemark.trim())}
+          >
+            {sendingUpdate ? "Saving..." : "Add Update"}
+          </button>
+          {updateNotice && <span style={{ fontSize: 12, color: "#065F46" }}>{updateNotice}</span>}
+        </div>
+      </div>
 
       <div style={{ marginTop: 16 }}>
         <div style={labelStyle}>Activity</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
           {(ticket.activity || []).map((a, i) => (
-            <div key={i} style={a.action === "followup" ? followupActivityRow : activityRow}>
+            <div key={i} style={activityRow}>
               <b>{a.action === "followup" ? "🔔 " : ""}{a.author_name}</b>: {a.message}
               <span style={activityTime}>
                 {new Date(a.created_at).toLocaleString("en-IN")}
@@ -443,9 +555,9 @@ function TicketDetail({ ticket, isAdmin, isRaiser, onCloseRequest, followupMessa
   );
 }
 
-function TH({ children }) {
+function TH({ children, className }) {
   return (
-    <th style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
+    <th className={className} style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
       {children}
     </th>
   );
@@ -496,54 +608,44 @@ const badge = {
 
 const metaRow = {
   display: "flex",
-  gap: 24,
+  gap: "8px 24px",
   fontSize: 13,
   color: "#4B5563",
   flexWrap: "wrap",
   marginBottom: 12,
+  overflowWrap: "anywhere",
 };
 
-const remarksBox = {
-  fontSize: 13,
-  color: "#374151",
-  background: "#FFFBEB",
-  border: "1px solid #FDE68A",
-  borderRadius: 8,
-  padding: "10px 12px",
-  marginBottom: 16,
-};
-
-const followupBox = {
+const updateBox = {
   background: "#F9FAFB",
   border: "1px solid #E5E7EB",
   borderRadius: 8,
   padding: 12,
-  marginBottom: 16,
+  marginTop: 16,
 };
 
-const tabBar = {
-  display: "flex",
-  gap: 10,
-  marginBottom: 16,
-};
-
-const tabBtn = {
-  padding: "10px 20px",
-  borderRadius: 8,
-  border: "1px solid #E5E7EB",
-  background: "#fff",
-  color: "#374151",
-  fontWeight: 600,
+const detailGrid = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))",
+  gap: 12,
   fontSize: 13,
-  cursor: "pointer",
+  color: "#374151",
+  lineHeight: 1.7,
+  background: "#fff",
+  border: "1px solid #E5E7EB",
+  borderRadius: 8,
+  padding: 12,
+  marginBottom: 12,
 };
 
-const tabBtnActive = {
-  ...tabBtn,
-  border: "1px solid #1976d2",
-  background: "#1976d214",
-  color: "#1976d2",
-};
+const threadEntry = (role) => ({
+  fontSize: 13,
+  color: "#374151",
+  background: role === "Assignee" ? "#EFF6FF" : role === "Requester" ? "#FFFBEB" : "#F9FAFB",
+  border: `1px solid ${role === "Assignee" ? "#BFDBFE" : role === "Requester" ? "#FDE68A" : "#E5E7EB"}`,
+  borderRadius: 8,
+  padding: "10px 12px",
+});
 
 const labelStyle = {
   fontSize: 12,
@@ -564,15 +666,6 @@ const inputStyle = {
   boxSizing: "border-box",
 };
 
-const addBtn = {
-  padding: "10px 18px",
-  border: "none",
-  borderRadius: 8,
-  background: "#1976d2",
-  color: "#fff",
-  fontWeight: 600,
-  cursor: "pointer",
-};
 
 const closeBtn = {
   padding: "6px 14px",
@@ -627,12 +720,8 @@ const activityRow = {
   display: "flex",
   justifyContent: "space-between",
   gap: 10,
-};
-
-const followupActivityRow = {
-  ...activityRow,
-  background: "#FFFBEB",
-  border: "1px solid #FDE68A",
+  flexWrap: "wrap",
+  overflowWrap: "anywhere",
 };
 
 const activityTime = {

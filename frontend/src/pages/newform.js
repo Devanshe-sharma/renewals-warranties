@@ -262,7 +262,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 
         {/* ── Item Details ── */}
         <Section title="Item Details" emoji="📋">
-          <div style={grid2}>
+          <div className="rw-grid-2" style={grid2}>
             <Field label="Item ID">
               <input value={nextItemId} readOnly style={readOnly()} />
             </Field>
@@ -285,7 +285,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
             </div>
           )}
 
-          <div style={{ ...grid2, marginTop: 16 }}>
+          <div className="rw-grid-2" style={{ ...grid2, marginTop: 16 }}>
             <Field label="Item Name" error={errors.itemName} required>
               <input value={form.itemName} onChange={e => set("itemName", e.target.value)} style={inp("itemName")} placeholder="e.g. Google Workspace Annual" />
             </Field>
@@ -310,7 +310,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
           {/* Credentials */}
           <div style={{ marginTop: 16, background: "#FFF7ED", border: "1px solid #FED7AA", borderRadius: 10, padding: 14 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: "#92400E", marginBottom: 12 }}>🔐 Credentials <span style={{ fontSize: 11, fontWeight: 400, color: "#B45309" }}>(visible to renewer only)</span></div>
-            <div style={grid2}>
+            <div className="rw-grid-2" style={grid2}>
               <Field label="Username">
                 <input value={form.credentialUsername} onChange={e => set("credentialUsername", e.target.value)} style={inp("")} placeholder="admin@example.com" />
               </Field>
@@ -368,7 +368,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
           </Field>
         </div>
 
-        <div style={grid3}>
+        <div className="rw-grid-3" style={grid3}>
           <Field label="Renewer Name">
             <input value={form.renewerName} readOnly style={readOnly()} />
           </Field>
@@ -398,7 +398,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
             </Field>
           </div>
 
-          <div style={grid2}>
+          <div className="rw-grid-2" style={grid2}>
             <Field label="Employee ID"><input value={form.empId} readOnly style={readOnly()} /></Field>
             <Field label="Department"><input value={form.department} readOnly style={readOnly()} /></Field>
             <Field label="Designation"><input value={form.designation} readOnly style={readOnly()} /></Field>
@@ -498,7 +498,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
           </div>
 
           {form.category === "Warranty" && (
-            <div style={{ ...grid2, marginTop: 16 }}>
+            <div className="rw-grid-2" style={{ ...grid2, marginTop: 16 }}>
               <Field label="Assigned User">
                 <select value={form.userPerson} onChange={e => { const emp = employees.find(em => em.Emp_name === e.target.value); setForm(f => ({ ...f, userPerson: e.target.value, userDepartment: emp?.Department || "" })); }} style={sel("")}>
                   <option value="">Choose user</option>
@@ -512,7 +512,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 
         {/* ── Reminders ── */}
         <Section title="Reminders" emoji="🔔">
-          <div style={grid3}>
+          <div className="rw-grid-3" style={grid3}>
             <Field label="Service Start Date" error={errors.startDate} required>
               <input type="date" value={form.startDate} onChange={e => set("startDate", e.target.value)} style={inp("startDate")} />
             </Field>
@@ -572,7 +572,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
           {endDate && (
             <div style={{ marginTop: 20, background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 10, padding: "16px 20px" }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 12 }}>📅 Reminder Preview</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 16 }}>
                 {[
                   { label: "End Date",                          date: endDate,                       color: "#059669" },
                   { label: `1st (${form.reminder1Days}d before)`,  date: rDate(form.reminder1Days),  color: "#374151" },
@@ -590,7 +590,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
         </Section>
 
         {/* ── Submit ── */}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginBottom: embedded ? 0 : 40 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 12, marginBottom: embedded ? 0 : 40 }}>
           <button onClick={onCancel} style={{ ...cancelBtnStyle, color: LIME }}>Cancel</button>
           <button
             onClick={handleSave}
@@ -648,8 +648,8 @@ function Field({ label, error, required, children }) {
   );
 }
 
-const grid2 = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 };
-const grid3 = { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16 };
+const grid2 = { gap: 16 }; // columns come from .rw-grid-2 (responsive.css)
+const grid3 = { gap: 16 }; // columns come from .rw-grid-3 (responsive.css)
 
 const cancelBtnStyle = { padding: "11px 24px", borderRadius: 10, border: "1.5px solid #E5E7EB", background: "#fff", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" };
 const saveBtnStyle   = { padding: "11px 28px", borderRadius: 10, border: "none", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };

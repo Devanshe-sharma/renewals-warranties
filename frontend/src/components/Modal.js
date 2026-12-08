@@ -6,6 +6,7 @@ export default function Modal({ open, onClose, children, maxWidth = 820 }) {
   return (
     <div
       onClick={onClose}
+      className="rw-modal-backdrop"
       style={{
         position: "fixed",
         inset: 0,

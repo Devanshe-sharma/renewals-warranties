@@ -1,0 +1,116 @@
+/*
+ * App-wide responsive rules. Pages are styled inline, which can't hold media
+ * queries, so layout that must change with screen width uses these classes.
+ * Breakpoints: 900px (sidebar collapses to a menu), 700px (forms go single
+ * column), 600px (phones).
+ */
+
+html, body { overflow-x: hidden; }
+
+/* ── App shell ─────────────────────────────────────────── */
+.rw-main { margin-left: 200px; min-height: 100vh; padding: 2px 0; }
+@media (max-width: 900px) {
+  .rw-main { margin-left: 0; }
+}
+
+/* Page content wrapper (under the fixed 56px navbar) */
+.rw-page { padding: 20px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 600px) {
+  .rw-page { padding: 12px; }
+}
+
+/* ── Summary cards ─────────────────────────────────────── */
+.rw-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 600px) {
+  .rw-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
+
+/* ── Filter bar ────────────────────────────────────────── */
+.rw-filters {
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  margin-bottom: 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rw-filters > .rw-search { flex: 1 1 240px; }
+.rw-filters > select,
+.rw-filters > .rw-date-range { flex: 0 1 auto; }
+@media (max-width: 600px) {
+  .rw-filters { padding: 10px; }
+  .rw-filters > * { flex: 1 1 100% !important; min-width: 0 !important; width: 100%; }
+  .rw-filters .rw-date-range input { flex: 1; min-width: 0; }
+}
+
+/* ── Tables: scroll sideways instead of squashing ──────── */
+.rw-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.rw-table-wrap > table { min-width: 720px; }
+
+/* Columns that drop out as the screen narrows: put the class on both the
+   <th> and the <td>. lg = laptop/zoomed (≤1280px), md = tablet (≤1024px). */
+@media (max-width: 1280px) { .rw-col-lg { display: none !important; } }
+@media (max-width: 1024px) { .rw-col-md { display: none !important; } }
+
+/* Stacked table: on phones each row becomes a card, each cell a
+   "Label: value" line (label from the cell's data-label attribute). Use on
+   <table className="rw-stack-table"> inside .rw-table-wrap. */
+@media (max-width: 700px) {
+  .rw-table-wrap > table.rw-stack-table { min-width: 0; }
+  .rw-stack-table thead { display: none; }
+  .rw-stack-table, .rw-stack-table tbody, .rw-stack-table tr, .rw-stack-table td { display: block; width: 100%; }
+  .rw-stack-table tr { padding: 10px 12px; border-bottom: 6px solid #F3F4F6 !important; }
+  .rw-stack-table td {
+    display: flex !important; align-items: center; gap: 10px;
+    padding: 5px 0 !important; max-width: none !important;
+    white-space: normal !important; border: none !important;
+  }
+  .rw-stack-table td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 38%; font-size: 11px; font-weight: 700; color: #6B7280;
+    text-transform: uppercase; letter-spacing: 0.4px;
+  }
+  .rw-stack-table td.rw-col-lg, .rw-stack-table td.rw-col-md { display: flex !important; }
+}
+
+/* ── Forms ─────────────────────────────────────────────── */
+.rw-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.rw-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 900px) {
+  .rw-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .rw-grid-2, .rw-grid-3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Row of items that stacks vertically on phones (e.g. date + time inputs,
+   side-by-side panels, button rows) */
+.rw-row { display: flex; gap: 10px; }
+@media (max-width: 600px) {
+  .rw-row { flex-direction: column; align-items: stretch !important; }
+  .rw-row > * { max-width: none !important; width: 100%; }
+}
+
+/* Hide on small screens */
+@media (max-width: 600px) {
+  .rw-hide-sm { display: none !important; }
+}
+
+/* ── Navbar action buttons: compact on phones ──────────── */
+@media (max-width: 600px) {
+  .rw-navbtn { padding: 8px 10px !important; font-size: 12px !important; }
+  .rw-navbtn-label { display: none; }
+}
+
+/* ── Modals: use the full width on phones ──────────────── */
+@media (max-width: 600px) {
+  .rw-modal-backdrop { padding: 12px 8px !important; }
+}

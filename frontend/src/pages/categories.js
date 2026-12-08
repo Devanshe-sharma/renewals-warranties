@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from "react";
 import Navbar from "../components/navbar";
+import {
+  StatCards,
+  FilterBar,
+  SearchInput,
+  ResultCount,
+  matchesSearch,
+} from "../components/ListControls";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 
@@ -15,6 +22,10 @@ export default function CategoriesPage() {
   const [editingSubcategoryId, setEditingSubcategoryId] = useState(null);
 
   const [editingValue, setEditingValue] = useState("");
+
+  // List filters
+  const [search, setSearch] = useState("");
+  const [subFilter, setSubFilter] = useState("all"); // all | with_subs | empty
 
   // ─────────────────────────────────────────────
   // Fetch Categories
@@ -219,6 +230,35 @@ export default function CategoriesPage() {
     }
   };
 
+  // ─────────────────────────────────────────────
+  // Filters / summary
+  // ─────────────────────────────────────────────
+  const subsOf = (cat) => cat.subcategories || [];
+  const totalSubs = categories.reduce((n, c) => n + subsOf(c).length, 0);
+  const withSubsCount = categories.filter((c) => subsOf(c).length > 0).length;
+
+  // Subcategories of `cat` whose name matches the search (for the hint line)
+  const matchingSubs = (cat) =>
+    search.trim()
+      ? subsOf(cat).filter((s) => matchesSearch(search, s.name))
+      : [];
+
+  const visibleCategories = categories.filter((cat) => {
+    const n = subsOf(cat).length;
+    if (subFilter === "with_subs" && n === 0) return false;
+    if (subFilter === "empty" && n > 0) return false;
+    return (
+      matchesSearch(search, cat.name) ||
+      matchingSubs(cat).length > 0
+    );
+  });
+
+  const anyFilterSet = !!search.trim() || subFilter !== "all";
+  const clearFilters = () => {
+    setSearch("");
+    setSubFilter("all");
+  };
+
   return (
     <div style={{ paddingTop: 56 }}>
       <Navbar
@@ -230,19 +270,38 @@ export default function CategoriesPage() {
         ]}
       />
 
-      <div
-        style={{
-          maxWidth: 1000,
-          margin: "0 auto",
-          padding: 20,
-        }}
-      >
+      <div className="rw-page" style={{ maxWidth: 1000 }}>
+        {/* Summary cards (quick filters) */}
+        <StatCards
+          cards={[
+            {
+              key: "all",
+              label: "Categories",
+              value: categories.length,
+              sub: `${totalSubs} subcategories`,
+            },
+            {
+              key: "with_subs",
+              label: "With Subcategories",
+              value: withSubsCount,
+              accent: "#16A34A",
+            },
+            {
+              key: "empty",
+              label: "No Subcategories",
+              value: categories.length - withSubsCount,
+              accent: "#F59E0B",
+            },
+          ]}
+          active={subFilter}
+          onSelect={setSubFilter}
+        />
+
         {/* Add Category */}
         <div
+          className="rw-row"
           style={{
-            display: "flex",
-            gap: 10,
-            marginBottom: 24,
+            marginBottom: 16,
           }}
         >
           <input
@@ -263,6 +322,20 @@ export default function CategoriesPage() {
           </button>
         </div>
 
+        {/* Search / filters */}
+        <FilterBar onClear={clearFilters} showClear={anyFilterSet}>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search categories or subcategories…"
+          />
+        </FilterBar>
+        <ResultCount
+          shown={visibleCategories.length}
+          total={categories.length}
+          noun="categories"
+        />
+
         {/* Categories */}
         <div
           style={{
@@ -271,7 +344,21 @@ export default function CategoriesPage() {
             gap: 14,
           }}
         >
-          {categories.map((cat) => (
+          {visibleCategories.length === 0 && (
+            <div
+              style={{
+                padding: "32px 0",
+                textAlign: "center",
+                color: "#9CA3AF",
+                fontSize: 14,
+              }}
+            >
+              {categories.length === 0
+                ? "No categories yet"
+                : "No categories match the current filters"}
+            </div>
+          )}
+          {visibleCategories.map((cat) => (
             <div
               key={cat._id}
               style={card}
@@ -292,6 +379,8 @@ export default function CategoriesPage() {
                     display: "flex",
                     alignItems: "center",
                     gap: 12,
+                    flex: "1 1 200px",
+                    minWidth: 0,
                   }}
                 >
                   <span>
@@ -312,9 +401,22 @@ export default function CategoriesPage() {
                       style={editInput}
                     />
                   ) : (
-                    <span style={titleStyle}>
-                      {cat.name}
-                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <span style={titleStyle}>
+                        {cat.name}
+                      </span>
+                      <span style={countBadge}>
+                        {subsOf(cat).length}
+                      </span>
+                      {matchingSubs(cat).length > 0 && (
+                        <div style={matchHint}>
+                          Matches:{" "}
+                          {matchingSubs(cat)
+                            .map((s) => s.name)
+                            .join(", ")}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -322,6 +424,7 @@ export default function CategoriesPage() {
                   style={{
                     display: "flex",
                     gap: 8,
+                    flexWrap: "wrap",
                   }}
                   onClick={(e) =>
                     e.stopPropagation()
@@ -405,7 +508,12 @@ export default function CategoriesPage() {
                             style={editInput}
                           />
                         ) : (
-                          <span>
+                          <span
+                            style={{
+                              minWidth: 0,
+                              overflowWrap: "anywhere",
+                            }}
+                          >
                             {sub.name}
                           </span>
                         )}
@@ -414,6 +522,7 @@ export default function CategoriesPage() {
                           style={{
                             display: "flex",
                             gap: 8,
+                            flexWrap: "wrap",
                           }}
                         >
                           {editingSubcategoryId ===
@@ -487,9 +596,8 @@ export default function CategoriesPage() {
 
                   {/* Add Subcategory */}
                   <div
+                    className="rw-row"
                     style={{
-                      display: "flex",
-                      gap: 10,
                       marginTop: 14,
                     }}
                   >
@@ -542,6 +650,8 @@ const header = {
   display: "flex",
   justifyContent: "space-between",
   alignItems: "center",
+  flexWrap: "wrap",
+  gap: 10,
   background: "#F9FAFB",
   cursor: "pointer",
 };
@@ -554,12 +664,32 @@ const titleStyle = {
   fontSize: 15,
   fontWeight: 600,
   color: "#111827",
+  overflowWrap: "anywhere",
+};
+
+const countBadge = {
+  marginLeft: 8,
+  padding: "1px 8px",
+  borderRadius: 10,
+  background: "#E5E7EB",
+  color: "#374151",
+  fontSize: 11,
+  fontWeight: 700,
+};
+
+const matchHint = {
+  fontSize: 12,
+  color: "#6B7280",
+  marginTop: 3,
+  overflowWrap: "anywhere",
 };
 
 const subRow = {
   display: "flex",
   justifyContent: "space-between",
   alignItems: "center",
+  flexWrap: "wrap",
+  gap: 8,
   padding: "10px 12px",
   background: "#F9FAFB",
   borderRadius: 8,
@@ -573,9 +703,14 @@ const inputStyle = {
   borderRadius: 8,
   fontSize: 14,
   outline: "none",
+  minWidth: 0,
+  boxSizing: "border-box",
 };
 
 const editInput = {
+  flex: "1 1 160px",
+  minWidth: 0,
+  boxSizing: "border-box",
   padding: "8px 10px",
   border: "1px solid #1976d2",
   borderRadius: 6,

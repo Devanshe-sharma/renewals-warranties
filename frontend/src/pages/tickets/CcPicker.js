@@ -11,6 +11,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function CcPicker({ value, onChange, label = "Keep in CC (optional)", hint = "They'll be CC'd on all emails for this ticket." }) {
   const { token } = useContext(UserContext);
   const [employees, setEmployees] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [loadingEmployees, setLoadingEmployees] = useState(true);
   const [employeesError, setEmployeesError] = useState("");
   const [manualCc, setManualCc] = useState("");
@@ -25,6 +26,7 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
       .then((res) => res.json())
       .then((data) => {
         if (cancelled) return;
+        setGroups(data.groups || []);
         if (data.success) {
           setEmployees(data.data);
         } else {
@@ -43,12 +45,12 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
     };
   }, [token]);
 
-  const availableEmployees = employees.filter(
-    (e) => !value.some((c) => c.email === e.email)
-  );
+  const notPicked = (e) => !value.some((c) => c.email === e.email);
+  const availableEmployees = employees.filter(notPicked);
+  const availableGroups = groups.filter(notPicked);
 
   const addCc = (email) => {
-    const emp = employees.find((e) => e.email === email);
+    const emp = [...groups, ...employees].find((e) => e.email === email);
     if (!emp) return;
     onChange(value.some((c) => c.email === emp.email) ? value : [...value, emp]);
   };
@@ -85,36 +87,47 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
       <select
         value=""
         onChange={(e) => addCc(e.target.value)}
-        disabled={loadingEmployees || availableEmployees.length === 0}
+        disabled={loadingEmployees || availableEmployees.length + availableGroups.length === 0}
         style={inputStyle}
       >
         <option value="" disabled>
-          {loadingEmployees ? "Loading employees..." : "+ Add someone to CC"}
+          {loadingEmployees ? "Loading employees..." : "+ Add someone or a group to CC"}
         </option>
-        {availableEmployees.map((e) => (
-          <option key={e.email} value={e.email}>
-            {e.name}{e.designation ? ` — ${e.designation}` : ""}
-          </option>
-        ))}
+        {availableGroups.length > 0 && (
+          <optgroup label="Group emails">
+            {availableGroups.map((g) => (
+              <option key={g.email} value={g.email}>{g.name} — {g.email}</option>
+            ))}
+          </optgroup>
+        )}
+        {availableEmployees.length > 0 && (
+          <optgroup label="Employees">
+            {availableEmployees.map((e) => (
+              <option key={e.email} value={e.email}>
+                {e.name}{e.designation ? ` — ${e.designation}` : ""}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
 
       {employeesError && (
-        <>
-          <span style={{ ...hintStyle, color: "#DC2626" }}>
-            {employeesError} — you can still add someone by email.
-          </span>
-          <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-            <input
-              type="text"
-              placeholder="name@briskolive.com"
-              value={manualCc}
-              onChange={(e) => setManualCc(e.target.value)}
-              style={{ ...inputStyle, flex: 1 }}
-            />
-            <button type="button" style={cancelBtn} onClick={addManualCc}>Add</button>
-          </div>
-        </>
+        <span style={{ ...hintStyle, color: "#DC2626" }}>
+          {employeesError} — you can still add someone by email.
+        </span>
       )}
+      {/* Always available, for any group or address not in the list. */}
+      <div className="rw-row" style={{ gap: 8, marginTop: 6 }}>
+        <input
+          type="text"
+          placeholder="Or type any email, e.g. a group: team@briskolive.com"
+          value={manualCc}
+          onChange={(e) => setManualCc(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManualCc(); } }}
+          style={{ ...inputStyle, flex: 1 }}
+        />
+        <button type="button" style={cancelBtn} onClick={addManualCc}>Add</button>
+      </div>
 
       {manualError && <span style={{ ...hintStyle, color: "#DC2626" }}>{manualError}</span>}
 

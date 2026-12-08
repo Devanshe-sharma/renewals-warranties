@@ -145,18 +145,16 @@ const minDepartureDate = (bookingType) => {
 };
 
 const s = {
-  page: { maxWidth: 1100, margin: "0 auto", padding: 20 },
   panel: {
     background: "#fff",
     border: "1px solid #e5e7eb",
     borderRadius: 14,
-    padding: 24,
+    padding: "clamp(14px, 4vw, 24px)",
     boxShadow: "0 4px 16px rgba(0,0,0,0.04)",
   },
   h2: { fontSize: 20, fontWeight: 700, margin: "0 0 4px", color: "#111827" },
   muted: { color: "#6b7280", fontSize: 13 },
   h3: { fontSize: 15, fontWeight: 700, margin: "22px 0 12px", color: "#1f2937" },
-  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14 },
   field: { display: "flex", flexDirection: "column", gap: 5, minWidth: 0 },
   full: { gridColumn: "1 / -1" },
   label: { fontSize: 12, fontWeight: 700, color: "#374151" },
@@ -169,6 +167,8 @@ const s = {
     fontFamily: "inherit",
     background: "#fff",
     outline: "none",
+    boxSizing: "border-box",
+    minWidth: 0,
   },
   hr: { border: 0, borderTop: "1px solid #e5e7eb", margin: "22px 0 0" },
   actions: { display: "flex", gap: 10, marginTop: 22, flexWrap: "wrap" },
@@ -440,10 +440,10 @@ export default function TravelRequestForm({ onSave, onCancel }) {
         breadcrumb={[{ label: "Travel Management", onClick: onCancel }, { label: "Travel Request" }]}
         actions={onCancel && <NavbarButton onClick={onCancel} label="← Back to Travel Management" variant="secondary" />}
       />
-    <div style={s.page}>
+    <div className="rw-page" style={{ maxWidth: 1100 }}>
       <section style={s.panel}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
-          <div>
+          <div style={{ flex: "1 1 260px", minWidth: 0 }}>
             <h2 style={s.h2}>New Travel Request</h2>
             <div style={s.muted}>
               Complete all applicable details. Outbound, return and hotel bookings are tracked independently.
@@ -461,7 +461,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
 
         <form onSubmit={handleSubmit} onReset={(e) => { e.preventDefault(); setForm(blankForm()); setError(""); }}>
           <h3 style={s.h3}>1. Employee &amp; Purpose</h3>
-          <div style={s.grid}>
+          <div className="rw-grid-3">
             <Field label="Employee Name *">
               {employeesError
                 ? input("employee", "text", { placeholder: "Type employee name" })
@@ -547,7 +547,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
 
           <hr style={s.hr} />
           <h3 style={s.h3}>2. Onward Journey</h3>
-          <div style={s.grid}>
+          <div className="rw-grid-3">
             <Field label="Planned or Unplanned? *">
               {select("journeyType", ["Planned", "Unplanned"], { onChange: setRuleField("journeyType") })}
               <span style={{ fontSize: 11, color: "#6b7280" }}>
@@ -579,7 +579,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
 
           <hr style={s.hr} />
           <h3 style={s.h3}>3. Return Journey</h3>
-          <div style={s.grid}>
+          <div className="rw-grid-3">
             <Field label="Return Journey Required?">{select("returnRequired", ["Yes", "No"])}</Field>
             {returnOn && (
               <>
@@ -595,7 +595,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
 
           <hr style={s.hr} />
           <h3 style={s.h3}>4. Hotel / Accommodation</h3>
-          <div style={s.grid}>
+          <div className="rw-grid-3">
             <Field label="Hotel Required?">{select("hotel", ["Yes", "No"])}</Field>
             {hotelOn && (
               <>
@@ -610,7 +610,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
 
           <hr style={s.hr} />
           <h3 style={s.h3}>5. Budget &amp; Remarks</h3>
-          <div style={s.grid}>
+          <div className="rw-grid-3">
             <Field label="Estimated Total Budget (₹) *">{input("estimate", "number", { min: 0, step: 1 })}</Field>
             <Field label="Petty Cash Required?">{select("pettyCash", ["Yes", "No"])}</Field>
             {form.pettyCash === "Yes" && (

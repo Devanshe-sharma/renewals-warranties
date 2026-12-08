@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import Navbar from "../components/navbar";
+import { SearchInput } from "../components/ListControls";
 
 const LIME = "#1976d2";
 
@@ -59,7 +60,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
   const [nextId,       setNextId]       = useState("");
   const [loading,      setLoading]      = useState(false);
   const [employees,    setEmployees]    = useState([]);
-  const [search,       setSearch]       = useState("");
+  const [search,       setSearch]       = useState(""); // filters the item picker
   const [showPassword, setShowPassword] = useState(false);
   const [ccSearch,     setCcSearch]     = useState("");
   const [ccOpen,       setCcOpen]       = useState(false);
@@ -350,8 +351,8 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
         }}
       >
         {/* ── Modal header ── */}
-        <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div>
+        <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ minWidth: 0, flex: "1 1 200px", wordBreak: "break-word" }}>
             <div style={{ fontSize: 15, fontWeight: 700, color: "#fff" }}>
               {preSelectedItem ? `Update — ${preSelectedItem.itemName}` : "Record Renewal Event"}
             </div>
@@ -359,7 +360,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               {preSelectedItem ? `${preSelectedItem.id} · ${preSelectedItem.category}` : "Log a renewal event against an existing item"}
             </div>
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", marginLeft: "auto" }}>
             <button onClick={handleSave} disabled={loading} style={{ background: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 700, color: LIME, cursor: "pointer", opacity: loading ? 0.7 : 1 }}>
               {loading ? "Saving…" : "✅ Record Event"}
             </button>
@@ -373,15 +374,20 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               SECTION 1 — Item Information
           ══════════════════════════════════════════════ */}
           <Section title="Item Information" emoji="📋">
-                <div style={grid2}>
+                <div className="rw-grid-2" style={grid2}>
                   <Field label="Renewal Event ID (auto-generated)">
                     <input value={nextId || "Auto-generated"} readOnly style={readOnly()} />
                   </Field>
 
                   <Field label="Item Name" error={errors.item_id} required>
+                    {items.length > 8 && (
+                      <div style={{ marginBottom: 6 }}>
+                        <SearchInput value={search} onChange={setSearch} placeholder="Filter items by name, ID, category…" />
+                      </div>
+                    )}
                     <select value={form.item_id} onChange={e => handleItemSelect(e.target.value)} style={sel("item_id")}>
-                      <option value="">Choose item name</option>
-                      {items.map(i => (
+                      <option value="">{search && visibleItems.length === 0 ? "No items match the filter" : "Choose item name"}</option>
+                      {items.filter(i => i.item_id === form.item_id || visibleItems.includes(i)).map(i => (
                         <option key={i.item_id} value={i.item_id}>{i.item_name}</option>
                       ))}
                     </select>
@@ -432,7 +438,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                       <div style={{ fontSize: 12, fontWeight: 700, color: "#92400E", marginBottom: 12 }}>
                         🔑 Credentials <span style={{ fontSize: 11, fontWeight: 400, color: "#B45309" }}>(visible to renewer only)</span>
                       </div>
-                      <div style={grid2}>
+                      <div className="rw-grid-2" style={grid2}>
                         <Field label="Username">
                           <input value={form.credentialUsername} onChange={e => set("credentialUsername", e.target.value)} style={inp("")} placeholder="admin@example.com" />
                         </Field>
@@ -462,7 +468,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                   {showRenewalFields && (
                     <div style={{ marginTop: 16 }}>
                       <div style={{ fontSize: 12, fontWeight: 700, color: "#374151", marginBottom: 12 }}>📎 Attachments</div>
-                      <div style={grid2}>
+                      <div className="rw-grid-2" style={grid2}>
                         {[1, 2].map(n => (
                           <Field key={n} label={`Attachment ${n}`}>
                             <input
@@ -515,7 +521,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                   </select>
                 </Field>
               </div>
-              <div style={grid3}>
+              <div className="rw-grid-3" style={grid3}>
                 <Field label="Renewer Name">      <input value={form.renewerName}        readOnly style={readOnly()} /></Field>
                 <Field label="Department">        <input value={form.renewerDepartment}  readOnly style={readOnly()} /></Field>
                 <Field label="Renewer Email">     <input value={form.renewerEmail}        readOnly style={readOnly()} /></Field>
@@ -550,7 +556,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                 </Field>
               </div>
 
-              <div style={grid2}>
+              <div className="rw-grid-2" style={grid2}>
                 <Field label="Employee ID">         <input value={form.empId}            readOnly style={readOnly()} /></Field>
                 <Field label="Department">          <input value={form.department}        readOnly style={readOnly()} /></Field>
                 <Field label="Designation">         <input value={form.designation}       readOnly style={readOnly()} /></Field>
@@ -633,7 +639,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
           ══════════════════════════════════════════════ */}
           {showRenewalFields && (
             <Section title="New Renewal Details" emoji="🔄">
-              <div style={grid3}>
+              <div className="rw-grid-3" style={grid3}>
                 <Field label="New Renewal Date" error={errors.new_renewal_date} required>
                   <input type="date" value={form.new_renewal_date} onChange={e => set("new_renewal_date", e.target.value)} style={inp("new_renewal_date")} />
                 </Field>
@@ -690,7 +696,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               {newExpiry && (
                 <div style={{ marginTop: 20, background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 10, padding: "16px 20px" }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 12 }}>📅 Reminder Preview</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 16 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 16 }}>
                     {[
                       { label: "New End Date",                                 date: newExpiry,                           color: "#059669" },
                       { label: `1st (${form.reminder1Days}d before)`,          date: rDate(form.reminder1Days),           color: "#374151" },
@@ -713,7 +719,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
           ══════════════════════════════════════════════ */}
           {showRenewalFields && (
             <Section title="Payment & Other Details" emoji="💳">
-              <div style={grid2}>
+              <div className="rw-grid-2" style={grid2}>
                 <Field label="Authority (if applicable)">
                   <input value={form.authority || ""} onChange={e => set("authority", e.target.value)} style={inp("")} placeholder="" />
                 </Field>
@@ -779,7 +785,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
           )}
 
           {/* ── Footer action buttons ── */}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginBottom: 40 }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 12, marginBottom: 40 }}>
             <button onClick={onCancel} style={cancelBtnStyle}>Cancel</button>
             <button onClick={handleSave} disabled={loading} style={{ ...saveBtnStyle, opacity: loading ? 0.7 : 1 }}>
               {loading ? "Saving…" : "✅ Record Event"}
@@ -819,8 +825,8 @@ function Field({ label, error, required, children }) {
   );
 }
 
-const grid2 = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 };
-const grid3 = { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 20 };
+const grid2 = { gap: 20 }; // columns come from .rw-grid-2 (responsive.css)
+const grid3 = { gap: 20 }; // columns come from .rw-grid-3 (responsive.css)
 
 const cancelBtnStyle = {
   padding: "11px 24px", borderRadius: 10,

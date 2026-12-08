@@ -28,9 +28,11 @@ import AuthGate from "./components/AuthGate";
 import RequireAccess from "./components/RequireAccess";
 
 import { UserProvider } from "./context/UserContext";
+import { LayoutProvider } from "./context/LayoutContext";
 import { canAccessRenewalsArea } from "./utils/access";
 
 import "./App.css";
+import "./responsive.css";
 
 function AppContent() {
   const navigate = useNavigate();
@@ -66,14 +68,9 @@ function AppContent() {
     <AuthGate>
       <Sidebar />
 
-      <main
-        style={{
-          marginLeft: 200,
-          padding: "2px 0px",
-          minHeight: "100vh",
-          boxSizing: "border-box",
-        }}
-      >
+      {/* Left margin for the sidebar is in responsive.css (.rw-main) so it
+          drops to 0 when the sidebar collapses on small screens. */}
+      <main className="rw-main">
         <Routes>
           <Route
             path="/"
@@ -231,6 +228,7 @@ function AppContent() {
             position: "fixed",
             bottom: 24,
             right: 24,
+            maxWidth: "calc(100vw - 48px)",
             zIndex: 9999,
 
             background:
@@ -333,7 +331,9 @@ export default function App() {
             rel="stylesheet"
           />
 
-          <AppContent />
+          <LayoutProvider>
+            <AppContent />
+          </LayoutProvider>
         </div>
       </BrowserRouter>
     </UserProvider>

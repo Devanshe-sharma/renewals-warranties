@@ -4,7 +4,9 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import Brightness4Icon from '@mui/icons-material/Brightness4';
 import Brightness7Icon from '@mui/icons-material/Brightness7';
 import LogoutIcon from '@mui/icons-material/Logout';
+import MenuIcon from '@mui/icons-material/Menu';
 import { UserContext } from '../context/UserContext';
+import { useLayout } from '../context/LayoutContext';
 
 const drawerWidth = 200;
 
@@ -21,25 +23,33 @@ export default function Navbar({ title, subtitle, breadcrumb = [], actions }) {
   const loc = useLocation();
   
   const pageTitle = pageTitles[loc.pathname] || title || 'Renewal List';
+  const { isMobile, setMenuOpen } = useLayout();
 
   return (
     <>
-      {/* Blue AppBar */}
+      {/* Blue AppBar — full width with a ☰ menu button on small screens,
+          where the sidebar becomes a slide-out menu. */}
       <AppBar position="fixed" sx={{
-        width: `calc(100% - ${drawerWidth}px)`, 
-        ml: `${drawerWidth}px`,
-        backgroundColor: '#1976d2', 
+        width: isMobile ? '100%' : `calc(100% - ${drawerWidth}px)`,
+        ml: isMobile ? 0 : `${drawerWidth}px`,
+        backgroundColor: '#1976d2',
         boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
         height: TOOLBAR_H,
       }}>
-        <Toolbar sx={{ 
-          px: 4, 
-          minHeight: `${TOOLBAR_H}px !important`, 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'space-between' 
+        <Toolbar sx={{
+          px: { xs: 1, sm: 2, md: 4 },
+          minHeight: `${TOOLBAR_H}px !important`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1,
         }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, md: 2 }, minWidth: 0 }}>
+            {isMobile && (
+              <IconButton onClick={() => setMenuOpen(true)} aria-label="Open menu" sx={{ color: '#fff' }}>
+                <MenuIcon />
+              </IconButton>
+            )}
             {/* {breadcrumb.length > 0 && (
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 {breadcrumb.map((crumb, i) => (
@@ -66,18 +76,18 @@ export default function Navbar({ title, subtitle, breadcrumb = [], actions }) {
                 ))}
               </Box>
             )} */}
-            <Typography variant="h6" fontWeight={700} color="white">
+            <Typography variant="h6" fontWeight={700} color="white" noWrap sx={{ fontSize: { xs: '1rem', sm: '1.25rem' } }}>
               {pageTitle}
             </Typography>
             {subtitle && (
-              <Typography variant="body2" color="rgba(255,255,255,0.8)" sx={{ ml: 2 }}>
+              <Typography variant="body2" color="rgba(255,255,255,0.8)" noWrap sx={{ ml: 2, display: { xs: 'none', lg: 'block' } }}>
                 {subtitle}
               </Typography>
             )}
           </Box>
 
           {/* Right side actions */}
-          <Box sx={{ display: "flex", gap: 2, alignItems: "center" }}>
+          <Box sx={{ display: "flex", gap: { xs: 1, md: 2 }, alignItems: "center", flexShrink: 0 }}>
             {actions}
             <ProfileMenu />
           </Box>
@@ -165,6 +175,8 @@ export function NavbarButton({ onClick, icon, label, variant = "primary" }) {
   return (
     <button
       onClick={onClick}
+      className="rw-navbtn"
+      title={label}
       style={{
         display: "flex", 
         alignItems: "center", 
@@ -190,7 +202,8 @@ export function NavbarButton({ onClick, icon, label, variant = "primary" }) {
       }}
     >
       {icon && <span style={{ fontSize: 16, lineHeight: 1 }}>{icon}</span>}
-      {label}
+      {/* On phones the label hides when there's an icon (responsive.css). */}
+      <span className={icon ? "rw-navbtn-label" : undefined}>{label}</span>
     </button>
   );
 }

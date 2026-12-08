@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import Navbar from "../components/navbar";
+import { StatCards, FilterBar, SearchInput, FilterSelect, ResultCount, matchesSearch } from "../components/ListControls";
 
 const API  = process.env.REACT_APP_API_URL;
 const LIME = "#1976d2";
@@ -54,6 +55,9 @@ export default function StatusRulesPage({ onBack }) {
   const [preview, setPreview] = useState([]);
   const [saving,  setSaving]  = useState(false);
   const [saved,   setSaved]   = useState(false);
+  // Live-preview filters
+  const [search,  setSearch]  = useState("");
+  const [statusF, setStatusF] = useState("all");
 
   useEffect(() => {
     fetch(`${API}/api/status-rules`)
@@ -91,32 +95,37 @@ export default function StatusRulesPage({ onBack }) {
 
   const counts = preview.reduce((acc, r) => { acc[r.status] = (acc[r.status] || 0) + 1; return acc; }, {});
 
+  const visiblePreview = preview.filter(r =>
+    (statusF === "all" || r.status === statusF) &&
+    matchesSearch(search, r.item_id, r.item_name)
+  );
+  const anyFilterSet = !!search.trim() || statusF !== "all";
+  const clearFilters = () => { setSearch(""); setStatusF("all"); };
+
   return (
-    <div>
+    <div style={{ paddingTop: 56 }}>
       <Navbar
         title="Status Rules"
         subtitle="Define when each renewal status applies"
         breadcrumb={[{ label: "Dashboard", onClick: onBack }, { label: "Status Rules" }]}
         actions={
-          <button onClick={handleSave} disabled={saving}
+          <button onClick={handleSave} disabled={saving} className="rw-navbtn"
             style={{ padding: "10px 24px", borderRadius: 8, border: "none", background: LIME, color: "#000", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", opacity: saving ? 0.7 : 1 }}>
             {saved ? "✓ Saved" : saving ? "Saving…" : "💾 Save"}
           </button>
         }
       />
 
-      {/* Count pills */}
-      <div style={{ display: "flex", gap: 10, marginBottom: 24, flexWrap: "wrap" }}>
-        {STATUSES.map(s => {
-          const c = STATUS_COLOURS[s.key];
-          return (
-            <div key={s.key} style={{ background: c.bg, color: c.text, padding: "6px 16px", borderRadius: 20, fontSize: 13, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ width: 7, height: 7, borderRadius: "50%", background: c.text }} />
-              {s.emoji} {s.label} — {counts[s.key] || 0}
-            </div>
-          );
-        })}
-      </div>
+      <div className="rw-page">
+      {/* Count cards — click to filter the live preview by status */}
+      <StatCards
+        cards={[
+          { key: "all", label: "All Renewals", value: preview.length, accent: "#6B7280" },
+          ...STATUSES.map(s => ({ key: s.key, label: `${s.emoji} ${s.label}`, value: counts[s.key] || 0, accent: STATUS_COLOURS[s.key].text })),
+        ]}
+        active={statusF}
+        onSelect={setStatusF}
+      />
 
       {/* Rule cards */}
       <div style={{ display: "flex", flexDirection: "column", gap: 14, marginBottom: 32 }}>
@@ -124,7 +133,7 @@ export default function StatusRulesPage({ onBack }) {
           const c = STATUS_COLOURS[s.key];
           return (
             <div key={s.key} style={{ background: "#fff", borderRadius: 12, padding: 20, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", borderLeft: `4px solid ${c.bg}` }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
                 <span style={{ background: c.bg, color: c.text, padding: "4px 14px", borderRadius: 20, fontSize: 13, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <span style={{ width: 7, height: 7, borderRadius: "50%", background: c.text }} />
                   {s.emoji} {s.label}
@@ -141,7 +150,7 @@ export default function StatusRulesPage({ onBack }) {
                         🔒 {lf.help}
                       </div>
                     ) : (
-                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <div className="rw-row" style={{ alignItems: "center", gap: 12 }}>
                         <input
                           type="number" min="0"
                           value={rules[lf.key] ?? lf.default}
@@ -159,10 +168,22 @@ export default function StatusRulesPage({ onBack }) {
         })}
       </div>
 
+      {/* Live preview filters */}
+      <FilterBar onClear={clearFilters} showClear={anyFilterSet}>
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by item ID or name…" />
+        <FilterSelect
+          value={statusF}
+          onChange={setStatusF}
+          allLabel="All Statuses"
+          options={STATUSES.map(s => ({ value: s.key, label: s.label }))}
+        />
+      </FilterBar>
+      <ResultCount shown={visiblePreview.length} total={preview.length} noun="renewals" />
+
       {/* Live preview */}
       <div style={{ background: "#fff", borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", overflow: "hidden" }}>
         <div style={{ padding: "12px 20px", borderBottom: "1px solid #F3F4F6", fontSize: 13, fontWeight: 700, color: "#111" }}>Live Preview</div>
-        <div style={{ overflowX: "auto" }}>
+        <div className="rw-table-wrap">
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ background: "#F9FAFB" }}>
@@ -172,7 +193,7 @@ export default function StatusRulesPage({ onBack }) {
               </tr>
             </thead>
             <tbody>
-              {preview.map(r => {
+              {visiblePreview.map(r => {
                 const s = STATUSES.find(k => k.key === r.status) || STATUSES[4];
                 const c = STATUS_COLOURS[r.status] || STATUS_COLOURS.not_yet_due;
                 return (
@@ -195,8 +216,9 @@ export default function StatusRulesPage({ onBack }) {
               })}
             </tbody>
           </table>
-          {preview.length === 0 && <div style={{ padding: "32px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>No active renewals</div>}
+          {visiblePreview.length === 0 && <div style={{ padding: "32px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>{preview.length === 0 ? "No active renewals" : "No renewals match the current filters"}</div>}
         </div>
+      </div>
       </div>
     </div>
   );

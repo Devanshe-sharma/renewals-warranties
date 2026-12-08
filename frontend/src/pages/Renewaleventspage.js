@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Navbar, { NavbarButton } from "../components/navbar";
 import UpdateForm from "./updateform";
+import {
+  StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
+  matchesSearch, inDateRange, uniqueValues,
+} from "../components/ListControls";
 
 const API  = process.env.REACT_APP_API_URL;
 const LIME = "#1976d2";
@@ -29,8 +33,12 @@ const fmtDate = (d) =>
 const fmtCurrency = (n) =>
   n != null && n !== "" ? `₹ ${Number(n).toLocaleString("en-IN")}` : "—";
 
+// The DB stores "Renew" / "Discontinue"; older records used "Yes" / "No".
+const isRenewed      = (event) => event.renewal_required === "Yes" || event.renewal_required === "Renew";
+const isDiscontinued = (event) => event.renewal_required === "No"  || event.renewal_required === "Discontinue";
+
 function computeEventStatus(event) {
-  if (event.renewal_required === "Yes") {
+  if (isRenewed(event)) {
     const renewedOn = event.new_renewal_date || event.createdAt;
     const deadline = event.prev_expiry_date;
 
@@ -45,7 +53,7 @@ function computeEventStatus(event) {
     return "done";
   }
 
-  if (event.renewal_required === "No") return "overdue";
+  if (isDiscontinued(event)) return "overdue";
 
   return "not_yet_due";
 }
@@ -64,21 +72,11 @@ function StatusRuleBadge({ event, rules }) {
   );
 }
 
-function TH({ children }) {
+function TH({ children, className }) {
   return (
-    <th style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
+    <th className={className} style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
       {children}
     </th>
-  );
-}
-
-function StatsCard({ label, value, sub, accent }) {
-  return (
-    <div style={{ background: "#fff", borderRadius: 12, padding: "16px 20px", boxShadow: "0 1px 4px rgba(0,0,0,0.07)", borderLeft: `3px solid ${accent || LIME}` }}>
-      <div style={{ fontSize: 15, fontWeight: 800, color: "#111", lineHeight: 1 }}>{value}</div>
-      <div style={{ fontSize: 13, fontWeight: 600, color: "#374151", marginTop: 6 }}>{label}</div>
-      {sub && <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 3 }}>{sub}</div>}
-    </div>
   );
 }
 
@@ -104,8 +102,8 @@ function EventDrawer({ event, onClose, statusRules }) {
 
   const Row = ({ label, value }) => (
     <div style={{ display: "flex", padding: "9px 0", borderBottom: "1px solid #F9FAFB" }}>
-      <span style={{ width: 180, fontSize: 12, color: "#9CA3AF", fontWeight: 600, flexShrink: 0 }}>{label}</span>
-      <span style={{ fontSize: 13, color: "#111", fontWeight: 500, wordBreak: "break-word" }}>{value || "—"}</span>
+      <span style={{ flex: "0 0 40%", maxWidth: 180, paddingRight: 8, fontSize: 12, color: "#9CA3AF", fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 13, color: "#111", fontWeight: 500, wordBreak: "break-word", minWidth: 0 }}>{value || "—"}</span>
     </div>
   );
 
@@ -197,7 +195,7 @@ function EventDrawer({ event, onClose, statusRules }) {
           <Row label="Next Due Date"    value={fmtDate(event.next_due_date)} />
         </DrawerSection>
 
-        {event.renewal_required === "Yes" && (
+        {isRenewed(event) && (
           <DrawerSection title="Payment Details" style={{ marginTop: 16 }}>
             <Row label="Amount"        value={fmtCurrency(event.renewal_amount)} />
             <Row label="Payment Mode"  value={event.payment_mode} />
@@ -261,6 +259,10 @@ export default function RenewalEventsPage({ onRecord, onBack }) {
   const [statusF,   setStatusF]   = useState("all");
   const [catF,       setCatF]       = useState("all");
   const [employeeF,  setEmployeeF]  = useState("all");
+  const [renewerF,   setRenewerF]   = useState("all");
+  const [deptF,      setDeptF]      = useState("all");
+  const [dateFrom,   setDateFrom]   = useState("");
+  const [dateTo,     setDateTo]     = useState("");
   const [selected,   setSelected]   = useState(null);
   const [statusRules, setStatusRules] = useState(DEFAULT_STATUS_RULES);
   const [showUpdateForm, setShowUpdateForm] = useState(false);
@@ -308,7 +310,10 @@ export default function RenewalEventsPage({ onRecord, onBack }) {
   }, []);
 
   // ── Stats ─────────────────────────────────────────────
-  const cats = [...new Set(events.map((e) => e.category).filter(Boolean))].sort();
+  const cats         = tab === "events" ? uniqueValues(events, "category") : uniqueValues(archived, "category");
+  const users        = uniqueValues(events, "user_person");
+  const renewers     = uniqueValues(events, "renewed_by");
+  const archiveDepts = uniqueValues(archived, "department");
 
   // Status counts for events
   const statusCounts = events.reduce((acc, e) => {
@@ -317,34 +322,57 @@ export default function RenewalEventsPage({ onRecord, onBack }) {
     return acc;
   }, {});
 
+  // The "event date" used by the date filter: when it was renewed, falling
+  // back to when the event was recorded (discontinued events have no renewal date).
+  const eventDate = (e) => e.new_renewal_date || e.createdAt;
+
   // ── Filter events ─────────────────────────────────────
-  // ── Replace visibleEvents filter ──────────────────────────
-const visibleEvents = events.filter((e) => {
-  const q = search.toLowerCase();
-  return (
-    (!q ||
-      (e.item_name  || "").toLowerCase().includes(q) ||
-      (e.event_id   || "").toLowerCase().includes(q) ||
-      (e.user_person || "").toLowerCase().includes(q)) &&
+  const visibleEvents = events.filter((e) =>
+    matchesSearch(search, e.item_name, e.event_id, e.item_id, e.user_person, e.renewed_by, e.category, e.subcategory, e.invoice_ref) &&
     (statusF   === "all" || computeEventStatus(e) === statusF) &&
     (catF      === "all" || e.category === catF) &&
-    (employeeF === "all" || (e.user_person || "") === employeeF)
+    (employeeF === "all" || (e.user_person || "") === employeeF) &&
+    (renewerF  === "all" || (e.renewed_by || "") === renewerF) &&
+    inDateRange(eventDate(e), dateFrom, dateTo)
   );
-});
 
   // ── Filter archived ───────────────────────────────────
-  const visibleArchived = archived.filter((r) => {
-    const q = search.toLowerCase();
-    return !q ||
-      (r.item_name   || "").toLowerCase().includes(q) ||
-      (r.id         || "").toLowerCase().includes(q) ||
-      (r.user_person || "").toLowerCase().includes(q);
-  });
+  const visibleArchived = archived.filter((r) =>
+    matchesSearch(search, r.itemName, r.id, r.vendor, r.department, r.empName, r.category, r.subcategory) &&
+    (catF  === "all" || r.category === catF) &&
+    (deptF === "all" || r.department === deptF) &&
+    inDateRange(r.closedAt, dateFrom, dateTo)
+  );
+
+  const resetFilters = () => {
+    setSearch(""); setStatusF("all"); setCatF("all"); setEmployeeF("all");
+    setRenewerF("all"); setDeptF("all"); setDateFrom(""); setDateTo("");
+  };
+  const anyFilterSet =
+    !!search || statusF !== "all" || catF !== "all" || employeeF !== "all" ||
+    renewerF !== "all" || deptF !== "all" || !!dateFrom || !!dateTo;
+
+  // Summary cards double as quick status filters (events tab).
+  const statCards = [
+    { key: "all",          label: "Total Events", value: events.length,                  accent: LIME },
+    { key: "done",         label: "Done",         value: statusCounts.done         || 0, accent: "#22C55E", sub: "Renewed on time" },
+    { key: "done_delayed", label: "Done Delayed", value: statusCounts.done_delayed || 0, accent: "#F59E0B", sub: "Renewed after expiry" },
+    { key: "overdue",      label: "Overdue",      value: statusCounts.overdue      || 0, accent: "#EF4444", sub: "Discontinued / not renewed" },
+    { key: "not_yet_due",  label: "Not Yet Due",  value: statusCounts.not_yet_due  || 0, accent: "#9CA3AF", sub: "No decision recorded" },
+  ];
+  const selectCard = (key) => {
+    if (key === "archived") {
+      if (tab !== "archive") { resetFilters(); setTab("archive"); }
+      return;
+    }
+    if (tab !== "events") { resetFilters(); setTab("events"); }
+    setStatusF(key);
+  };
 
   // ── Tab switcher ──────────────────────────────────────
   const TabBtn = ({ tKey, label }) => (
     <button
-      onClick={() => { setTab(tKey); setSearch(""); setStatusF("all"); setCatF("all"); }}
+      onClick={() => { setTab(tKey); resetFilters(); }}
       style={{
         padding: "12px 20px", border: "none", background: "transparent",
         fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
@@ -378,65 +406,58 @@ const visibleEvents = events.filter((e) => {
       />
 
       {/* ── Stats ── */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(6,1fr)", gap: 14, marginBottom: 28 }}>
-        <StatsCard label="Total Events" value={events.length}               accent={LIME}     />
-        <StatsCard label="Not Yet Due"  value={statusCounts.not_yet_due || 0} accent="#E5E7EB"  />
-        <StatsCard label="Due"          value={statusCounts.due         || 0} accent="#9CA3AF"  />
-        <StatsCard label="Done"         value={statusCounts.done         || 0} accent="#22C55E" />
-        <StatsCard label="Done Delayed" value={statusCounts.done_delayed || 0} accent="#F59E0B" />
-        <StatsCard label="Overdue"      value={statusCounts.overdue     || 0} accent="#EF4444"  />
-      </div>
+      <StatCards cards={statCards} active={tab === "archive" ? "archived" : statusF} onSelect={selectCard} />
 
       {/* ── Tabs ── */}
-      <div style={{ display: "flex", marginBottom: 16, borderBottom: "2px solid #F3F4F6" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", marginBottom: 16, borderBottom: "2px solid #F3F4F6" }}>
         <TabBtn tKey="events"  label={`📋 Renewal Events (${events.length})`}   />
         <TabBtn tKey="archive" label={`📦 Archive (${archived.length})`}         />
       </div>
 
       {/* ── Filters ── */}
-      <div style={{ background: "#fff", borderRadius: 12, padding: "14px 18px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)", marginBottom: 16, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <input
+      <FilterBar onClear={resetFilters} showClear={anyFilterSet}>
+        <SearchInput
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={tab === "events" ? "Search by item name, event ID, renewed by…" : "Search archived renewals…"}
-          style={inputStyle}
+          onChange={setSearch}
+          placeholder={tab === "events" ? "Search item, event ID, user, renewed by…" : "Search item, ID, vendor, department…"}
         />
-        {tab === "events" && (
+        <FilterSelect value={catF} onChange={setCatF} allLabel="All Categories" options={cats} />
+        {tab === "events" ? (
           <>
-            <select value={statusF} onChange={(e) => setStatusF(e.target.value)} style={selectStyle}>
-              <option value="all">All Status</option>
-              <option value="done">Done</option>
-              <option value="done_delayed">Done Delayed</option>
-              <option value="overdue">Overdue</option>
-              <option value="not_yet_due">Not Yet Due</option>
-            </select>
-            <select value={catF} onChange={(e) => setCatF(e.target.value)} style={selectStyle}>
-              <option value="all">All Categories</option>
-              {cats.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-            <select value={employeeF} onChange={(e) => setEmployeeF(e.target.value)} style={selectStyle}>
-              <option value="all">All Users</option>
-              {[...new Set(events.map(e => e.user_person).filter(Boolean))].sort().map(user => (
-                <option key={user} value={user}>{user}</option>
-              ))}
-            </select>
+            <FilterSelect
+              value={statusF}
+              onChange={setStatusF}
+              allLabel="All Status"
+              options={Object.entries(STATUS_META).map(([value, m]) => ({ value, label: m.label }))}
+            />
+            <FilterSelect value={employeeF} onChange={setEmployeeF} allLabel="All Users" options={users} />
+            <FilterSelect value={renewerF} onChange={setRenewerF} allLabel="All Renewers" options={renewers} />
+            <DateRangeFilter label="Renewed" from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
+          </>
+        ) : (
+          <>
+            <FilterSelect value={deptF} onChange={setDeptF} allLabel="All Departments" options={archiveDepts} />
+            <DateRangeFilter label="Closed" from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
           </>
         )}
-        {(search || statusF !== "all" || catF !== "all" || employeeF !== "all") && (
-          <button onClick={() => { setSearch(""); setStatusF("all"); setCatF("all"); setEmployeeF("all"); }} style={clearBtnStyle}>Clear</button>
-        )}
-      </div>
+      </FilterBar>
+
+      {tab === "events"
+        ? <ResultCount shown={visibleEvents.length} total={events.length} noun="events" />
+        : !archLoad && <ResultCount shown={visibleArchived.length} total={archived.length} noun="archived items" />}
 
       {/* ── Events Table ── */}
       {tab === "events" && (
         <div style={{ background: "#fff", borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", overflow: "hidden" }}>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <div className="rw-table-wrap">
+            {/* Event ID and Recorded On hide on laptops, Category and Prev
+                Expiry on tablets; on phones each row becomes a card. */}
+            <table className="rw-stack-table" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ background: "#F9FAFB" }}>
-                  <TH>Event ID</TH><TH>Item Name</TH><TH>Category</TH>
-                  <TH>Prev Expiry</TH><TH>New Renewal Date</TH>
-                  <TH>New Expiry</TH><TH>Amount</TH><TH>User</TH><TH>Status</TH><TH>Recorded On</TH>
+                  <TH className="rw-col-lg">Event ID</TH><TH>Item Name</TH><TH className="rw-col-md">Category</TH>
+                  <TH className="rw-col-md">Prev Expiry</TH><TH>New Renewal Date</TH>
+                  <TH>New Expiry</TH><TH>Amount</TH><TH>User</TH><TH>Status</TH><TH className="rw-col-lg">Recorded On</TH>
                 </tr>
               </thead>
               <tbody>
@@ -446,22 +467,26 @@ const visibleEvents = events.filter((e) => {
                     onMouseEnter={(e) => (e.currentTarget.style.background = "#FAFAFA")}
                     onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                   >
-                    <td style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{ev.event_id}</td>
-                    <td style={{ padding: "13px 16px" }}>
-                      <div style={{ fontWeight: 600, fontSize: 14, color: "#111" }}>{ev.item_name}</div>
-                      <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{ev.item_id}</div>
+                    <td className="rw-col-lg" data-label="Event ID" style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{ev.event_id}</td>
+                    <td data-label="Item" style={{ padding: "13px 16px" }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 14, color: "#111" }}>{ev.item_name}</div>
+                        <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{ev.item_id}</div>
+                      </div>
                     </td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>
-                      <div>{ev.category}</div>
-                      {ev.subcategory && <div style={{ fontSize: 11, color: "#9CA3AF" }}>{ev.subcategory}</div>}
+                    <td className="rw-col-md" data-label="Category" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>
+                      <div>
+                        <div>{ev.category}</div>
+                        {ev.subcategory && <div style={{ fontSize: 11, color: "#9CA3AF" }}>{ev.subcategory}</div>}
+                      </div>
                     </td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{fmtDate(ev.prev_expiry_date)}</td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: ev.new_renewal_date ? "#374151" : "#D1D5DB" }}>{fmtDate(ev.new_renewal_date)}</td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: ev.new_expiry_date ? "#059669" : "#D1D5DB", fontWeight: ev.new_expiry_date ? 600 : 400 }}>{fmtDate(ev.new_expiry_date)}</td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151", whiteSpace: "nowrap" }}>{fmtCurrency(ev.renewal_amount)}</td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{ev.renewed_by || "—"}</td>
-                    <td style={{ padding: "13px 16px" }}><StatusRuleBadge event={ev} rules={statusRules} /></td>
-                    <td style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF" }}>{fmtDate(ev.createdAt)}</td>
+                    <td className="rw-col-md" data-label="Prev Expiry" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{fmtDate(ev.prev_expiry_date)}</td>
+                    <td data-label="New Renewal Date" style={{ padding: "13px 16px", fontSize: 13, color: ev.new_renewal_date ? "#374151" : "#D1D5DB" }}>{fmtDate(ev.new_renewal_date)}</td>
+                    <td data-label="New Expiry" style={{ padding: "13px 16px", fontSize: 13, color: ev.new_expiry_date ? "#059669" : "#D1D5DB", fontWeight: ev.new_expiry_date ? 600 : 400 }}>{fmtDate(ev.new_expiry_date)}</td>
+                    <td data-label="Amount" style={{ padding: "13px 16px", fontSize: 13, color: "#374151", whiteSpace: "nowrap" }}>{fmtCurrency(ev.renewal_amount)}</td>
+                    <td data-label="User" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{ev.renewed_by || "—"}</td>
+                    <td data-label="Status" style={{ padding: "13px 16px" }}><StatusRuleBadge event={ev} rules={statusRules} /></td>
+                    <td className="rw-col-lg" data-label="Recorded On" style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF" }}>{fmtDate(ev.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -472,9 +497,6 @@ const visibleEvents = events.filter((e) => {
               {events.length === 0 ? "No renewal events recorded yet" : "No events match your filters"}
             </div>
           )}
-          <div style={{ padding: "12px 18px", borderTop: "1px solid #F3F4F6", color: "#9CA3AF", fontSize: 12 }}>
-            Showing {visibleEvents.length} of {events.length} events
-          </div>
         </div>
       )}
 
@@ -485,12 +507,14 @@ const visibleEvents = events.filter((e) => {
             <div style={{ padding: "48px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>Loading archive...</div>
           ) : (
             <>
-              <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <div className="rw-table-wrap">
+                {/* Item ID hides on laptops, Department and Frequency on
+                    tablets; on phones each row becomes a card. */}
+                <table className="rw-stack-table" style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead>
                     <tr style={{ background: "#F9FAFB" }}>
-                      <TH>Item ID</TH><TH>Item Name</TH><TH>Category</TH>
-                      <TH>Vendor</TH><TH>Department</TH><TH>Frequency</TH>
+                      <TH className="rw-col-lg">Item ID</TH><TH>Item Name</TH><TH>Category</TH>
+                      <TH>Vendor</TH><TH className="rw-col-md">Department</TH><TH className="rw-col-md">Frequency</TH>
                       <TH>Last End Date</TH><TH>Closed On</TH>
                     </tr>
                   </thead>
@@ -501,17 +525,19 @@ const visibleEvents = events.filter((e) => {
                         onMouseEnter={(e) => (e.currentTarget.style.background = "#FAFAFA")}
                         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                       >
-                        <td style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{r.id}</td>
-                        <td style={{ padding: "13px 16px" }}>
-                          <div style={{ fontWeight: 600, fontSize: 14, color: "#111" }}>{r.itemName}</div>
-                          {r.subcategory && <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{r.subcategory}</div>}
+                        <td className="rw-col-lg" data-label="Item ID" style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{r.id}</td>
+                        <td data-label="Item" style={{ padding: "13px 16px" }}>
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 14, color: "#111" }}>{r.itemName}</div>
+                            {r.subcategory && <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{r.subcategory}</div>}
+                          </div>
                         </td>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.category}</td>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.vendor || "—"}</td>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.department || "—"}</td>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.frequency || "—"}</td>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{fmtDate(r.endDate)}</td>
-                        <td style={{ padding: "13px 16px" }}>
+                        <td data-label="Category" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.category}</td>
+                        <td data-label="Vendor" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.vendor || "—"}</td>
+                        <td className="rw-col-md" data-label="Department" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.department || "—"}</td>
+                        <td className="rw-col-md" data-label="Frequency" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.frequency || "—"}</td>
+                        <td data-label="Last End Date" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{fmtDate(r.endDate)}</td>
+                        <td data-label="Closed On" style={{ padding: "13px 16px" }}>
                           <span style={{ background: "#F3F4F6", color: "#6B7280", padding: "3px 10px", borderRadius: 20, fontSize: 12, fontWeight: 600 }}>
                             📦 {fmtDate(r.closedAt)}
                           </span>
@@ -523,12 +549,9 @@ const visibleEvents = events.filter((e) => {
               </div>
               {visibleArchived.length === 0 && (
                 <div style={{ padding: "48px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>
-                  No archived renewals yet
+                  {archived.length === 0 ? "No archived renewals yet" : "No archived items match your filters"}
                 </div>
               )}
-              <div style={{ padding: "12px 18px", borderTop: "1px solid #F3F4F6", color: "#9CA3AF", fontSize: 12 }}>
-                {archived.length} archived items
-              </div>
             </>
           )}
         </div>
@@ -553,6 +576,3 @@ const visibleEvents = events.filter((e) => {
    
 }
 
-const inputStyle    = { flex: 1, minWidth: 220, border: "1.5px solid #E5E7EB", borderRadius: 8, padding: "8px 14px", fontSize: 14, outline: "none", color: "#111", fontFamily: "inherit" };
-const selectStyle   = { border: "1.5px solid #E5E7EB", borderRadius: 8, padding: "8px 14px", fontSize: 14, color: "#374151", cursor: "pointer", fontFamily: "inherit", background: "#fff", outline: "none" };
-const clearBtnStyle = { border: "none", background: "#F3F4F6", borderRadius: 8, padding: "8px 14px", fontSize: 13, color: "#6B7280", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" };

@@ -2,6 +2,10 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import Navbar, { NavbarButton } from "../components/navbar";
 import NewForm from "./newform";
 import UpdateForm from "./updateform";
+import {
+  StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
+  matchesSearch, inDateRange, uniqueValues,
+} from "../components/ListControls";
 
 const API       = process.env.REACT_APP_API_URL;
 const LIME      = "#2563EB";
@@ -152,16 +156,6 @@ function DaysChip({ endDate }) {
   return <span style={{ color: d <= 7 ? "#EF4444" : d <= 30 ? "#F59E0B" : "#9CA3AF", fontSize: 12, fontWeight: 600 }}>in {d}d</span>;
 }
 
-function StatsCard({ label, value, sub, accent }) {
-  return (
-    <div style={{ background: "#fff", borderRadius: 12, padding: "16px 20px", boxShadow: "0 1px 4px rgba(0,0,0,0.07)", borderLeft: `3px solid ${accent || LIME}` }}>
-      <div style={{ fontSize: 15, fontWeight: 800, color: "#111", lineHeight: 1 }}>{value}</div>
-      <div style={{ fontSize: 13, fontWeight: 600, color: "#374151", marginTop: 6 }}>{label}</div>
-      {sub && <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 3 }}>{sub}</div>}
-    </div>
-  );
-}
-
 function ScoreBadge({ score }) {
   const isZero = score === 0;
   const bg     = isZero ? "#F3F4F6" : "#FEE2E2";
@@ -181,9 +175,9 @@ function ScoreBadge({ score }) {
   );
 }
 
-function TH({ children }) {
+function TH({ children, className }) {
   return (
-    <th style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
+    <th className={className} style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
       {children}
     </th>
   );
@@ -280,7 +274,7 @@ function DetailSection({ title, children }) {
 }
 function DetailGrid({ cols = 3, children }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: "10px 24px" }}>
+    <div className={cols >= 3 ? "rw-grid-3" : "rw-grid-2"} style={{ gap: "10px 24px" }}>
       {children}
     </div>
   );
@@ -334,6 +328,7 @@ function HistoryModal({ renewal, onClose, onEdit }) {
   return (
     <div
       onClick={onClose}
+      className="rw-modal-backdrop"
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
                backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
                zIndex: 2147483647, display: "flex", alignItems: "center",
@@ -534,7 +529,7 @@ function HistoryModal({ renewal, onClose, onEdit }) {
                 No renewal events recorded yet
               </div>
             ) : (
-              <div style={{ overflowX: "auto" }}>
+              <div className="rw-table-wrap">
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead>
                     <tr style={{ background: "#F9FAFB" }}>
@@ -851,12 +846,12 @@ useEffect(() => {
   });
   const ro = (extra = {}) => inp("", { background: "#F9FAFB", color: "#6B7280", ...extra });
  
-  const eg2 = { display: "grid", gridTemplateColumns: "1fr 1fr",     gap: 14 };
-  const eg3 = { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 };
+  // Form grids use the responsive rw-grid-2 / rw-grid-3 classes (collapse on phones).
  
   return (
     <div
       onClick={onClose}
+      className="rw-modal-backdrop"
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
                backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
                zIndex: 2147483647, display: "flex", alignItems: "center",
@@ -894,7 +889,7 @@ useEffect(() => {
           <ESection title="📋 Item Details">
  
             {/* Row: Item ID + Category */}
-            <div style={eg2}>
+            <div className="rw-grid-2">
               <EField label="Item ID">
                 <input value={renewal.id} readOnly style={ro()} />
               </EField>
@@ -938,7 +933,7 @@ useEffect(() => {
             </div>
  
             {/* Row: Item Name + Vendor + Authority + Service Link */}
-            <div style={{ ...eg2, marginTop: 14 }}>
+            <div className="rw-grid-2" style={{ marginTop: 14 }}>
               <EField label="Item Name *" error={errors.itemName}>
                 <input
                   value={form.itemName}
@@ -995,7 +990,7 @@ useEffect(() => {
                   (visible to renewer only)
                 </span>
               </div>
-              <div style={eg2}>
+              <div className="rw-grid-2">
                 <EField label="Username">
                   <input
                     value={form.credentialUsername}
@@ -1073,7 +1068,7 @@ useEffect(() => {
                   ))}
               </select>
             </EField>
-            <div style={{ ...eg3, marginTop: 14 }}>
+            <div className="rw-grid-3" style={{ marginTop: 14 }}>
               <EField label="Renewer Name">
                 <input value={form.renewerName}       readOnly style={ro()} />
               </EField>
@@ -1110,7 +1105,7 @@ useEffect(() => {
                   ))}
               </select>
             </EField>
-            <div style={{ ...eg2, marginTop: 14 }}>
+            <div className="rw-grid-2" style={{ marginTop: 14 }}>
               <EField label="Employee ID">
                 <input value={form.empId}           readOnly style={ro()} />
               </EField>
@@ -1236,7 +1231,7 @@ useEffect(() => {
  
             {/* Warranty user fields */}
             {form.category === "Warranty" && (
-              <div style={{ ...eg2, marginTop: 14 }}>
+              <div className="rw-grid-2" style={{ marginTop: 14 }}>
                 <EField label="Assigned User">
                   <select
                     value={form.userPerson}
@@ -1263,7 +1258,7 @@ useEffect(() => {
               SECTION 4 — Reminders
           ══════════════════════════════════════════════════════════════ */}
           <ESection title="🔔 Reminders">
-            <div style={eg3}>
+            <div className="rw-grid-3">
  
               <EField label="Start Date *" error={errors.startDate}>
                 <input
@@ -1359,7 +1354,7 @@ useEffect(() => {
                 <div style={{ fontSize: 11, fontWeight: 700, color: "#1e40af", marginBottom: 10 }}>
                   📅 Reminder Preview
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12 }}>
+                <div className="rw-cards" style={{ gap: 12, marginBottom: 0 }}>
                   {[
                     { label: "End Date",                              date: endDate,                        color: "#059669" },
                     { label: `1st (${form.reminder1Days}d before)`,   date: rDate(form.reminder1Days),      color: "#374151" },
@@ -1462,6 +1457,8 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
   const [statusF,         setStatusF]         = useState("all");
   const [catF,            setCatF]            = useState("all");
   const [employeeF,        setEmployeeF]        = useState("all");
+  const [dateFrom,        setDateFrom]        = useState("");
+  const [dateTo,          setDateTo]          = useState("");
   const [historyMode,     setHistoryMode]     = useState(null);
   const [editMode,        setEditMode]        = useState(null);
   const [createMode,      setCreateMode]      = useState(false);
@@ -1541,45 +1538,48 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
     return acc;
   }, {});
 
-  const visible = (tab === "archived" ? archived : renewals).filter((r) => {
-  const q = search.toLowerCase().trim();
+  const baseList = tab === "archived" ? archived : renewals;
 
-  const itemName = (r.itemName || "").toLowerCase();
-  const vendor = (r.vendor || "").toLowerCase();
-  const responsible = (r.responsible || "").toLowerCase();
-  const empName = (r.empName || "").toLowerCase();
-  const renewerName = (r.renewerName || "").toLowerCase();
+  // Archive tab summary: total archived + the most common categories (each
+  // card filters by that category).
+  const archiveCatCounts = archived.reduce((acc, r) => {
+    if (r.category) acc[r.category] = (acc[r.category] || 0) + 1;
+    return acc;
+  }, {});
+  const topArchiveCats = Object.entries(archiveCatCounts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3);
 
-  const status = computeStatus(r, latestEventMap[r.id] ?? null);
+  const statCards = tab === "active"
+    ? [
+        { key: "all",         label: "Total",       value: renewals.length,               accent: LIME },
+        { key: "not_yet_due", label: "Not Yet Due", value: statusCounts.not_yet_due || 0, accent: "#D1D5DB" },
+        { key: "due",         label: "Due",         value: statusCounts.due         || 0, accent: "#9CA3AF" },
+        { key: "overdue",     label: "Overdue",     value: statusCounts.overdue     || 0, accent: "#EF4444" },
+      ]
+    : [
+        { key: "all", label: "Total Archived", value: archived.length, accent: "#6B7280" },
+        ...topArchiveCats.map(([cat, n]) => ({ key: cat, label: cat, value: n, accent: LIME, sub: "archived" })),
+      ];
 
-  const matchesSearch =
-    !q ||
-    itemName.includes(q) ||
-    vendor.includes(q) ||
-    responsible.includes(q) ||
-    empName.includes(q) ||
-    renewerName.includes(q);
+  const categoryOptions = uniqueValues(baseList, "category");
+  const renewerOptions  = uniqueValues(baseList, "renewerName");
+  const anyFilterSet =
+    !!search || statusF !== "all" || catF !== "all" || employeeF !== "all" || !!dateFrom || !!dateTo;
+  const resetFilters = () => {
+    setSearch(""); setStatusF("all"); setCatF("all"); setEmployeeF("all"); setDateFrom(""); setDateTo("");
+  };
 
-  const matchesStatus =
-    tab !== "active" ||
-    statusF === "all" ||
-    status === statusF;
-
-  const matchesCategory =
-    catF === "all" ||
-    r.category === catF;
-
-  const matchesEmployee =
-    employeeF === "all" ||
-    r.renewerName === employeeF;
-
-  return (
-    matchesSearch &&
-    matchesStatus &&
-    matchesCategory &&
-    matchesEmployee
-  );
-});
+  const visible = baseList.filter((r) => {
+    const status = computeStatus(r, latestEventMap[r.id] ?? null);
+    return (
+      matchesSearch(search, r.id, r.itemName, r.vendor, r.category, r.responsible, r.empName, r.renewerName) &&
+      (tab !== "active" || statusF === "all" || status === statusF) &&
+      (catF === "all" || r.category === catF) &&
+      (employeeF === "all" || r.renewerName === employeeF) &&
+      inDateRange(tab === "archived" ? r.closedAt : r.endDate, dateFrom, dateTo)
+    );
+  });
 
   // Active list: Overdue first, then Due, then Not Yet Due. Within each
   // group, earliest deadline first — i.e. longest-overdue / soonest-due on
@@ -1631,111 +1631,85 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
         }
       />
 
-      {/* ── Stats ── */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 14, marginBottom: 0 }}>
-        <StatsCard label="Total"       value={renewals.length}               accent={LIME}    />
-        <StatsCard label="Not Yet Due" value={statusCounts.not_yet_due || 0} accent="#E5E7EB" />
-        <StatsCard label="Due"         value={statusCounts.due         || 0} accent="#9CA3AF" />
-        <StatsCard label="Overdue"     value={statusCounts.overdue     || 0} accent="#EF4444" />
-      </div>
+      <div className="rw-page">
 
       {/* ── Tabs ── */}
-      <div style={{ display: "flex", marginBottom: 16, borderBottom: "2px solid #F3F4F6" }}>
+      <div style={{ display: "flex", marginBottom: 16, borderBottom: "2px solid #F3F4F6", overflowX: "auto" }}>
         {[
           { key: "active",   label: `📋 Active Renewals (${renewals.length})` },
           { key: "archived", label: `📦 Archive (${archived.length})`          },
         ].map(t => (
           <button key={t.key}
-            onClick={() => { setTab(t.key); setSearch(""); setStatusF("all"); setCatF("all"); }}
-            style={{ padding: "12px 20px", border: "none", background: "transparent", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", color: tab === t.key ? "#111" : "#9CA3AF", borderBottom: tab === t.key ? `3px solid ${LIME}` : "3px solid transparent", marginBottom: "-2px" }}
+            onClick={() => { setTab(t.key); resetFilters(); }}
+            style={{ padding: "12px 20px", border: "none", background: "transparent", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", color: tab === t.key ? "#111" : "#9CA3AF", borderBottom: tab === t.key ? `3px solid ${LIME}` : "3px solid transparent", marginBottom: "-2px", whiteSpace: "nowrap" }}
           >
             {t.label}
           </button>
         ))}
       </div>
 
+      {/* ── Summary cards (quick filters) ── */}
+      {tab === "active" ? (
+        <StatCards cards={statCards} active={statusF} onSelect={setStatusF} />
+      ) : (
+        <StatCards cards={statCards} active={catF} onSelect={setCatF} />
+      )}
+
       {/* ── Filters ── */}
-      <div style={{ background: "#fff", borderRadius: 12, padding: "14px 18px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)", marginBottom: 16, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name, vendor, person…" style={inputStyle} />
+      <FilterBar onClear={resetFilters} showClear={anyFilterSet}>
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by ID, name, vendor, category, person…" />
         {tab === "active" && (
-          <select value={statusF} onChange={e => setStatusF(e.target.value)} style={selectStyle}>
-            <option value="all">All Status</option>
-            <option value="not_yet_due">Not Yet Due</option>
-            <option value="due">Due</option>
-            <option value="overdue">Overdue</option>
-          </select>
+          <FilterSelect
+            value={statusF}
+            onChange={setStatusF}
+            allLabel="All Status"
+            options={[
+              { value: "not_yet_due", label: "Not Yet Due" },
+              { value: "due",         label: "Due" },
+              { value: "overdue",     label: "Overdue" },
+            ]}
+          />
         )}
-        <select
-            value={catF}
-            onChange={(e) => setCatF(e.target.value)}
-            style={selectStyle}
-          >
-            <option value="all">All Categories</option>
+        <FilterSelect value={catF}      onChange={setCatF}      allLabel="All Categories" options={categoryOptions} />
+        <FilterSelect value={employeeF} onChange={setEmployeeF} allLabel="All Renewers"   options={renewerOptions} />
+        <DateRangeFilter
+          label={tab === "archived" ? "Closed On" : "Next Renewal"}
+          from={dateFrom}
+          to={dateTo}
+          onChange={(f, t) => { setDateFrom(f); setDateTo(t); }}
+        />
+      </FilterBar>
 
-            {[...new Set(
-              [...renewals, ...archived]
-                .map(r => r.category)
-                .filter(Boolean)
-            )]
-              .sort()
-              .map(category => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-          </select>
-        <select
-                value={employeeF}
-                onChange={(e) => setEmployeeF(e.target.value)}
-                style={selectStyle}
-              >
-                <option value="all">All Renewers</option>
-
-                {[...new Set(
-                  [...renewals, ...archived]
-                    .map(r => r.renewerName)
-                    .filter(Boolean)
-                )]
-                  .sort()
-                  .map(renewer => (
-                    <option key={renewer} value={renewer}>
-                      {renewer}
-                    </option>
-                  ))}
-              </select>
-        {(search || statusF !== "all" || catF !== "all" || employeeF !== "all") && (
-          <button onClick={() => { setSearch(""); setStatusF("all"); setCatF("all"); setEmployeeF("all"); }} style={clearBtnStyle}>Clear</button>
-        )}
-      </div>
+      <ResultCount shown={visible.length} total={baseList.length} noun="items" />
 
       {/* ── Table ── */}
       <div style={{ background: "#fff", borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", overflow: "hidden" }}>
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <div className="rw-table-wrap">
+          {/* Item ID and Recorded On hide on laptops, Category and Service
+              Start on tablets; on phones each row becomes a card. */}
+          <table className="rw-stack-table" style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ background: "#F9FAFB" }}>
-                  <TH>Item ID</TH>
+                  <TH className="rw-col-lg">Item ID</TH>
                   <TH>Item</TH>
-                  <TH>Category</TH>
+                  <TH className="rw-col-md">Category</TH>
 
                   {tab === "active" ? (
                     <>
                       <TH>Renewer</TH>
-                      <TH>Service Start</TH>
+                      <TH className="rw-col-md">Service Start</TH>
                       <TH>Next Renewal Date</TH>
                       <TH>Status</TH>
                       <TH>Score</TH>
                       <TH>Action</TH>
+                      <TH className="rw-col-lg">Recorded On</TH>
                     </>
                   ) : (
                     <>
                       <TH>Responsible</TH>
                       <TH>Closed On</TH>
-                      <TH></TH>
                     </>
                   )}
-
-                  <TH>Recorded On</TH>
                 </tr>
             </thead>
             <tbody>
@@ -1765,29 +1739,31 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
                           e.currentTarget.style.filter = "none";
                         }}
                       >
-                    <td style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{r.id}</td>
-                    <td style={{ padding: "13px 16px" }}>
-                      <div style={{ fontWeight: 600, fontSize: 12, color: "#111" }}>{r.itemName}</div>
-                      <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{r.subcategory}</div>
+                    <td className="rw-col-lg" data-label="Item ID" style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{r.id}</td>
+                    <td data-label="Item" style={{ padding: "13px 16px" }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12, color: "#111" }}>{r.itemName}</div>
+                        <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{r.subcategory}</div>
+                      </div>
                     </td>
-                    <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.category}</td>
-                    
+                    <td className="rw-col-md" data-label="Category" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.category}</td>
+
                     {tab === "active" ? (
                       <>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>
+                        <td data-label="Renewer" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>
                             <div style={{ fontWeight: 600 }}>{r.responsible}</div>
-                            
+
                           </td>
 
                           {/* Service Start */}
-                          <td style={{ padding: "13px 16px" }}>
+                          <td className="rw-col-md" data-label="Service Start" style={{ padding: "13px 16px" }}>
                             <div style={{ fontSize: 13, color: "#374151" }}>
                               {fmtDate(r.startDate)}
                             </div>
                           </td>
 
                           {/* Next Renewal Date */}
-                          <td style={{ padding: "13px 16px" }}>
+                          <td data-label="Next Renewal" style={{ padding: "13px 16px" }}>
                             <div
                               style={{
                                 fontSize: 13,
@@ -1800,7 +1776,7 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
                             <DaysChip endDate={r.endDate} />
                           </td>
 
-                          <td style={{ padding: "13px 16px" }}>
+                          <td data-label="Status" style={{ padding: "13px 16px" }}>
                             <div
                               style={{
                                 display: "inline-flex",
@@ -1825,7 +1801,7 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
                             
                           </td>
 
-                          <td style={{ padding: "13px 16px" }}>
+                          <td data-label="Score" style={{ padding: "13px 16px" }}>
                             <ScoreBadge score={computeItemScore(r, latestEventMap[r.id] ?? null)} />
                           </td>
                         <td style={{ padding: "10px 12px" }}>
@@ -1886,7 +1862,7 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
 
                             </div>
                           </td>
-                        <td style={{ padding: "13px 16px", fontSize: 12, color: "#374151" }}>
+                        <td className="rw-col-lg" data-label="Recorded On" style={{ padding: "13px 16px", fontSize: 12, color: "#374151" }}>
                         <div>{r.createdAt ? new Date(r.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"}</div>
                         <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>
                           {r.createdAt ? new Date(r.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : ""}
@@ -1895,14 +1871,13 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
                       </>
                     ) : (
                       <>
-                        <td style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.responsible}</td>
-                        <td style={{ padding: "13px 16px" }}>
+                        <td data-label="Responsible" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.responsible}</td>
+                        <td data-label="Closed On" style={{ padding: "13px 16px" }}>
                           <span style={{ background: "#F3F4F6", color: "#6B7280", padding: "3px 10px", borderRadius: 20, fontSize: 12, fontWeight: 600 }}>
                             
                             📦 {fmtDate(r.closedAt)}
                           </span>
                         </td>
-                        <td></td>
                       </>
                     )}
                   </tr>
@@ -1913,11 +1888,12 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
         </div>
 
         {visible.length === 0 && (
-          <div style={{ padding: "48px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>No renewals found</div>
+          <div style={{ padding: "48px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>
+            {anyFilterSet ? "No renewals match these filters" : "No renewals found"}
+          </div>
         )}
-        <div style={{ padding: "12px 18px", borderTop: "1px solid #F3F4F6", color: "#9CA3AF", fontSize: 12 }}>
-          Showing {visible.length} of {tab === "archived" ? archived.length : renewals.length} items
-        </div>
+      </div>
+
       </div>
 
       {historyMode && (
@@ -1946,7 +1922,7 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
       )}
 
       {createMode && (
-        <div onClick={() => setCreateMode(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", zIndex: 2147483647, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px 16px" }}>
+        <div onClick={() => setCreateMode(false)} className="rw-modal-backdrop" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", zIndex: 2147483647, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px 16px" }}>
           <div onClick={e => e.stopPropagation()} style={{ background: "#F3F4F6", borderRadius: 16, width: "100%", maxWidth: 940, maxHeight: "90vh", overflowY: "auto", boxShadow: "0 24px 64px rgba(0,0,0,0.25)" }}>
             <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div>
@@ -1967,8 +1943,8 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
       )}
 
       {discontinueItem && (
-  <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }}>
-    <div style={{ background: "#fff", borderRadius: 12, width: 440, padding: 24, boxShadow: "0 20px 50px rgba(0,0,0,0.2)" }}>
+  <div className="rw-modal-backdrop" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "24px 16px" }}>
+    <div style={{ background: "#fff", borderRadius: 12, width: "100%", maxWidth: 440, boxSizing: "border-box", padding: 24, boxShadow: "0 20px 50px rgba(0,0,0,0.2)" }}>
       <h3 style={{ margin: 0, marginBottom: 8, fontSize: 16, color: "#111" }}>⛔ Discontinue Renewal</h3>
       <p style={{ color: "#4B5563", lineHeight: 1.6, marginBottom: 4, fontSize: 14 }}>
         You are about to discontinue <strong>{discontinueItem.itemName}</strong>.
@@ -2016,6 +1992,3 @@ export default function Dashboard({ categories = [], onNew, onEdit, onSelect, on
 
 
 
-const inputStyle    = { flex: 1, minWidth: 200, border: "1.5px solid #E5E7EB", borderRadius: 8, padding: "8px 14px", fontSize: 14, outline: "none", color: "#111", fontFamily: "inherit" };
-const selectStyle   = { border: "1.5px solid #E5E7EB", borderRadius: 8, padding: "8px 14px", fontSize: 14, color: "#374151", cursor: "pointer", fontFamily: "inherit", background: "#fff", outline: "none" };
-const clearBtnStyle = { border: "none", background: "#F3F4F6", borderRadius: 8, padding: "8px 14px", fontSize: 13, color: "#6B7280", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" };

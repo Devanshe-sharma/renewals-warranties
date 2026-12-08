@@ -18,6 +18,7 @@ import {
 import { useLocation, Link } from 'react-router-dom';
 import { UserContext } from '../context/UserContext';
 import { canAccessRenewalsArea } from '../utils/access';
+import { useLayout } from '../context/LayoutContext';
 
 const drawerWidth = 200;
 const BRAND_BLUE = '#1976d2';
@@ -26,6 +27,10 @@ export default function Sidebar() {
   const location = useLocation();
   const { user } = useContext(UserContext);
   const [openGroups, setOpenGroups] = useState({ Tickets: true });
+  // Desktop: always-visible sidebar. Small screens: a slide-out menu opened
+  // from the navbar's ☰ button, closed again by picking a page.
+  const { isMobile, menuOpen, setMenuOpen } = useLayout();
+  const closeOnMobile = () => { if (isMobile) setMenuOpen(false); };
 
   const isActive = (path) => {
     return location.pathname === path || location.pathname.startsWith(path + '?');
@@ -57,7 +62,10 @@ export default function Sidebar() {
 
   return (
     <Drawer
-      variant="permanent"
+      variant={isMobile ? 'temporary' : 'permanent'}
+      open={isMobile ? menuOpen : true}
+      onClose={() => setMenuOpen(false)}
+      ModalProps={{ keepMounted: true }}
       sx={{
         width: drawerWidth,
         flexShrink: 0,
@@ -218,6 +226,7 @@ export default function Sidebar() {
                           key={sub.to}
                           component={Link}
                           to={sub.to}
+                          onClick={closeOnMobile}
                           sx={{
                             pl: 6,
                             borderRadius: '6px',
@@ -274,6 +283,7 @@ export default function Sidebar() {
               key={item.text}
               component={Link}
               to={item.to}
+              onClick={closeOnMobile}
               sx={{
                 borderRadius: '8px',
                 bgcolor: active ? BRAND_BLUE : 'transparent',

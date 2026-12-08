@@ -90,19 +90,19 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
       return;
     }
 
-    if (form.plan_date && form.plan_date < minPlanDate(form.priority)) {
-      setError(`For ${form.priority} priority, the plan date can't be earlier than ${minPlanDate(form.priority)}`);
+    if (!form.plan_date || !form.plan_time) {
+      setError("Please pick the date and time by when you need action");
       return;
     }
 
-    if (form.plan_date && !form.plan_time) {
-      setError("Please pick a plan time as well as a plan date");
+    if (form.plan_date < minPlanDate(form.priority)) {
+      setError(`For ${form.priority} priority, Action Needed By can't be earlier than ${minPlanDate(form.priority)}`);
       return;
     }
 
     const planAt = planInstant(form.plan_date, form.plan_time);
-    if (planAt && planAt <= new Date()) {
-      setError("The plan date and time must be in the future");
+    if (planAt <= new Date()) {
+      setError("The Action Needed By date and time must be in the future");
       return;
     }
 
@@ -118,8 +118,8 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
         },
         body: JSON.stringify({
           ...form,
-          plan_date: planAt ? planAt.toISOString() : "",
-          plan_time: planAt ? form.plan_time : "",
+          plan_date: planAt.toISOString(),
+          plan_time: form.plan_time,
           cc: cc.map((c) => c.email),
           attachment_file_url: file ? file.url : "",
         }),
@@ -140,7 +140,7 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
   };
 
   return (
-    <div style={{ padding: 28 }}>
+    <div style={{ padding: "clamp(16px, 5vw, 28px)" }}>
       <h2 style={titleStyle}>Raise Ticket</h2>
       <p style={subtitleStyle}>Submit a new support ticket</p>
 
@@ -182,8 +182,8 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             ))}
           </select>
 
-          <label style={labelStyle}>Plan Date &amp; Time (optional)</label>
-          <div style={{ display: "flex", gap: 10 }}>
+          <label style={labelStyle}>Action Needed By (date &amp; time) <span style={{ color: "#DC2626" }}>*</span></label>
+          <div className="rw-row">
             <input
               type="date"
               value={form.plan_date}
@@ -199,17 +199,17 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             />
           </div>
           <span style={hintStyle}>
-            {form.priority === "Critical"
-              ? "Critical tickets can be planned for today."
+            When do you need this done? {form.priority === "Critical"
+              ? "Critical tickets can be for today."
               : `${form.priority} priority needs at least ${MIN_PLAN_DAYS_BY_PRIORITY[form.priority]} days' notice.`}
-            {" "}Can't be changed once submitted.
+            {" "}The ticket is scored against this time, and it can't be changed once submitted.
           </span>
           {(() => {
             const planAt = planInstant(form.plan_date, form.plan_time);
             const hoursLeft = planAt ? (planAt - new Date()) / 3600000 : null;
             return hoursLeft !== null && hoursLeft > 0 && hoursLeft < ESCALATION_NOTICE_HOURS ? (
               <div style={escalationWarning} role="alert">
-                ⚠️ This plan time is less than {ESCALATION_NOTICE_HOURS} hours away. If you submit,
+                ⚠️ This Action Needed By time is less than {ESCALATION_NOTICE_HOURS} hours away. If you submit,
                 an escalation will be raised against you with HR.
               </div>
             ) : null;
@@ -225,7 +225,7 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
           />
 
           <label style={labelStyle}>Or Upload a File (optional)</label>
-          <input type="file" onChange={handleFileChange} disabled={uploading} style={{ marginTop: 4 }} />
+          <input type="file" onChange={handleFileChange} disabled={uploading} style={{ marginTop: 4, maxWidth: "100%" }} />
           {uploading && <span style={hintStyle}>Uploading...</span>}
           {file && !uploading && (
             <span style={hintStyle}>
@@ -238,7 +238,7 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
 
           {error && <div style={errorStyle}>{error}</div>}
 
-          <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+          <div className="rw-row" style={{ marginTop: 20 }}>
             <button style={saveBtn} onClick={handleSubmit} disabled={saving}>
               {saving ? "Submitting..." : "Submit Ticket"}
             </button>
