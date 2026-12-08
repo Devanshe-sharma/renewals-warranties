@@ -14,6 +14,23 @@ const activitySchema = new mongoose.Schema(
   { timestamps: { createdAt: 'created_at', updatedAt: false } }
 );
 
+// One entry in a ticket's Status + Remark thread. Anyone in the chain (the
+// assignee/admin, the requester, or someone kept in CC) can add one, as many
+// times as needed. Only the assignee side can change the status, so `status`
+// is '' on entries that are just a remark.
+const updateSchema = new mongoose.Schema(
+  {
+    author_id: { type: String, required: true },
+    author_name: { type: String, required: true },
+    author_email: { type: String, default: '' },
+    author_designation: { type: String, default: '' },
+    author_role: { type: String, enum: ['Assignee', 'Requester', 'CC'], required: true },
+    status: { type: String, default: '' },
+    remark: { type: String, default: '' },
+  },
+  { timestamps: { createdAt: 'created_at', updatedAt: false } }
+);
+
 const TicketSchema = new mongoose.Schema(
   {
     ticket_id: { type: String, unique: true, trim: true },
@@ -39,6 +56,9 @@ const TicketSchema = new mongoose.Schema(
     raised_by_name: { type: String, required: true },
     raised_by_email: { type: String, default: '' },
     raised_by_role: { type: String, default: 'user' },
+    // From the HR-Forms onboarding registry at raise time, for display
+    // ("Adesh Kumar Gupta (Production Head)"). '' if HR-Forms had no match.
+    raised_by_designation: { type: String, default: '' },
 
     // Extra addresses the raiser wants looped in on this ticket's emails.
     cc: { type: [String], default: [] },
@@ -46,10 +66,13 @@ const TicketSchema = new mongoose.Schema(
     // Every ticket goes to the Admin — there's only one handler, so this
     // isn't a picker, just a fixed label.
     assigned_to_name: { type: String, default: 'Admin' },
+    assigned_to_designation: { type: String, default: '' },
 
-    // Set once by the raiser on the raise-ticket form; not editable afterward.
-    // plan_date holds the full date + time; plan_time keeps the "HH:MM" the
-    // raiser picked, so older date-only tickets don't show a made-up time.
+    // "Action Needed By" — when the raiser wants the work done. Required on
+    // new tickets; the deadline the Status & Score is judged against. Set
+    // once on the raise-ticket form; not editable afterward. plan_date holds
+    // the full date + time; plan_time keeps the "HH:MM" the raiser picked,
+    // so older date-only tickets don't show a made-up time.
     plan_date: { type: Date, default: null },
     plan_time: { type: String, default: '' },
 
@@ -64,9 +87,12 @@ const TicketSchema = new mongoose.Schema(
     // Set only by the admin via PUT /:id/manage — when it was actually done.
     done_date: { type: Date, default: null },
 
-    // The admin's note left when closing the ticket — shown to the raiser
-    // only inside the ticket detail popup, never in the table.
+    // Legacy single remark from before the updates thread existed — kept so
+    // older tickets still show it. New remarks go into `updates`.
     remarks: { type: String, default: '' },
+
+    // Status + Remark thread (1-to-many), oldest first.
+    updates: { type: [updateSchema], default: [] },
 
     activity: { type: [activitySchema], default: [] },
   },

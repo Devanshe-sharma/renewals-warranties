@@ -4,19 +4,18 @@ const router = express.Router();
 const Ticket = require("../models/Ticket");
 const { getHrEmployees } = require("../utils/hrEmployees");
 const { reportTicketEscalation } = require("../utils/hrTicketEscalation");
+const sendTicketMail = require("../utils/mailer/services/sendTicketMail");
 
-const sendTicketCreatedMail = require("../utils/mailer/services/sendTicketCreatedMail");
-const sendTicketStatusUpdateMail = require("../utils/mailer/services/sendTicketStatusUpdateMail");
-const sendTicketFollowupMail = require("../utils/mailer/services/sendTicketFollowupMail");
+// Statuses the assignee can set from the Status + Remark thread.
+const SETTABLE_STATUSES = ["Open", "In Progress", "Closed"];
+const DONE_STATUSES = ["Resolved", "Closed"];
 
-const OPEN_STATUSES = ["Open", "In Progress"];
-
-// Full ticket access (see every ticket, close/delete any ticket) — not just
-// whoever HR-Forms happens to report as 'Admin' for the day:
+// Full ticket access (see every ticket, change status, delete any ticket) —
+// not just whoever HR-Forms happens to report as 'Admin' for the day:
 //  - the fixed ticket-handling mailbox
 //  - the portal admin (dev owner of this app)
 //  - anyone HR-Forms reports as Admin or Management
-// Everyone else only ever sees their own raised tickets.
+// Everyone else sees the tickets they raised or are kept in CC on.
 const TICKET_ADMIN_EMAIL = "admin@briskolive.com";
 const PORTAL_ADMIN_EMAIL = "software.developer@briskolive.com";
 const FULL_ACCESS_ROLES = ["admin", "management"];
@@ -26,15 +25,23 @@ const isTicketAdmin = (req) =>
   req.user.email === PORTAL_ADMIN_EMAIL ||
   FULL_ACCESS_ROLES.includes(req.user.role);
 
+const lower = (e) => String(e || "").trim().toLowerCase();
+
+const isRaiser = (req, ticket) => ticket.raised_by_id === req.user.id;
+const isCcd = (req, ticket) => (ticket.cc || []).map(lower).includes(lower(req.user.email));
+
+// "In the chain": the assignee side, the requester, and anyone kept in CC.
+const inChain = (req, ticket) => isTicketAdmin(req) || isRaiser(req, ticket) || isCcd(req, ticket);
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Earliest plan_date allowed per priority — Critical can be planned for
-// today, Medium needs 2+ days out, Low needs 4+ days out. Enforced here
-// (not just via the form's <input min>, which a client can bypass).
+// Earliest Action Needed By date per priority — Critical can be today,
+// Medium needs 2+ days out, Low needs 4+ days out. Enforced here (not just
+// via the form's <input min>, which a client can bypass).
 const MIN_PLAN_DAYS_BY_PRIORITY = { Critical: 0, Medium: 2, Low: 4 };
 
-// A ticket raised with less than this much notice before its plan
-// date/time is escalated on the HR-Forms dashboard.
+// A ticket raised with less than this much notice before its Action Needed
+// By date/time is escalated on the HR-Forms dashboard.
 const ESCALATION_NOTICE_HOURS = 24;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -46,11 +53,26 @@ function minPlanDate(priority) {
 }
 
 // Accepts either an array or a comma-separated string from the form,
-// trims, drops anything that isn't a valid-looking address, and dedupes.
+// trims, lowercases, drops anything that isn't a valid-looking address,
+// and dedupes.
 function normalizeCc(cc) {
   const list = Array.isArray(cc) ? cc : String(cc || "").split(",");
-  return [...new Set(list.map((e) => e.trim()).filter((e) => EMAIL_RE.test(e)))];
+  return [...new Set(list.map(lower).filter((e) => EMAIL_RE.test(e)))];
 }
+
+// Name/designation from the HR-Forms onboarding registry; never throws —
+// a ticket still works without a designation if HR-Forms is down.
+async function hrLookup(email) {
+  try {
+    const employees = await getHrEmployees();
+    return employees.find((e) => e.email === lower(email)) || null;
+  } catch {
+    return null;
+  }
+}
+
+// Uploaded files are stored as a site-relative path; emails need a full URL.
+const absoluteUrl = (req, path) => (path ? `${req.protocol}://${req.get("host")}${path}` : "");
 
 const ticketAdminOnly = (req, res, next) => {
   if (!isTicketAdmin(req)) {
@@ -66,27 +88,48 @@ const ticketAdminOnly = (req, res, next) => {
 // Proxies HR-Forms's onboarding records (via the shared getHrEmployees
 // helper) so the raise-ticket form can offer a dropdown instead of
 // free-typed addresses.
+// Group mailboxes offered alongside employees. Management isn't listed:
+// it's already CC'd on every ticket email (see sendTicketMail.js).
+// Override with TICKET_CC_GROUPS="HR=hr@briskolive.com,Accounts=accounts@..."
+const DEFAULT_CC_GROUPS = "HR=hr@briskolive.com,Accounts=accounts@briskolive.com";
+
+function ccGroups() {
+  return (process.env.TICKET_CC_GROUPS || DEFAULT_CC_GROUPS)
+    .split(",")
+    .map((pair) => {
+      const [name, email] = pair.split("=").map((s) => (s || "").trim());
+      return { name: `${name} (group)`, email: lower(email), group: true };
+    })
+    .filter((g) => EMAIL_RE.test(g.email));
+}
+
+// Groups are always returned, even when the HR-Forms employee lookup fails.
 router.get("/employees", async (req, res) => {
+  const groups = ccGroups();
   try {
     const employees = await getHrEmployees();
-    res.json({ success: true, data: employees });
+    res.json({ success: true, data: employees, groups });
   } catch (err) {
     res.status(502).json({
       success: false,
       message: "Could not load employee list from HR-Forms",
+      groups,
     });
   }
 });
 
 //
-// GET ALL (own tickets for a user, all tickets for admin)
+// GET ALL — admin sees everything; others see tickets they raised or are
+// CC'd on. ?mine=true limits anyone to the tickets they raised.
 //
 router.get("/", async (req, res) => {
   try {
-    const filter = {};
+    let filter = {};
 
-    if (!isTicketAdmin(req) || req.query.mine === "true") {
+    if (req.query.mine === "true") {
       filter.raised_by_id = req.user.id;
+    } else if (!isTicketAdmin(req)) {
+      filter.$or = [{ raised_by_id: req.user.id }, { cc: lower(req.user.email) }];
     }
 
     if (req.query.status) filter.status = req.query.status;
@@ -94,15 +137,9 @@ router.get("/", async (req, res) => {
 
     const tickets = await Ticket.find(filter).sort({ createdAt: -1 });
 
-    res.json({
-      success: true,
-      data: tickets,
-    });
+    res.json({ success: true, data: tickets });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
@@ -114,28 +151,16 @@ router.get("/:id", async (req, res) => {
     const ticket = await Ticket.findById(req.params.id);
 
     if (!ticket) {
-      return res.status(404).json({
-        success: false,
-        message: "Ticket not found",
-      });
+      return res.status(404).json({ success: false, message: "Ticket not found" });
     }
 
-    if (!isTicketAdmin(req) && ticket.raised_by_id !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: "You do not have access to this ticket",
-      });
+    if (!inChain(req, ticket)) {
+      return res.status(403).json({ success: false, message: "You do not have access to this ticket" });
     }
 
-    res.json({
-      success: true,
-      data: ticket,
-    });
+    res.json({ success: true, data: ticket });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
@@ -147,41 +172,39 @@ router.post("/", async (req, res) => {
     const { title, description, priority, attachment_link, attachment_file_url, plan_date, plan_time, cc } = req.body;
 
     if (!title?.trim() || !description?.trim()) {
+      return res.status(400).json({ success: false, message: "Title and description are required" });
+    }
+
+    // Action Needed By — required. The form sends plan_date as the combined
+    // date + time instant, plus the "HH:MM" it was built from.
+    const now = new Date();
+    const planAt = plan_date ? new Date(plan_date) : null;
+    if (!planAt || Number.isNaN(planAt.getTime()) || !TIME_RE.test(plan_time || "")) {
       return res.status(400).json({
         success: false,
-        message: "Title and description are required",
+        message: "Please pick the date and time by when you need action",
+      });
+    }
+    if (planAt <= now) {
+      return res.status(400).json({
+        success: false,
+        message: "The Action Needed By date and time must be in the future",
+      });
+    }
+    const min = minPlanDate(priority);
+    if (planAt < min) {
+      return res.status(400).json({
+        success: false,
+        message: `For ${priority || "this"} priority, Action Needed By can't be earlier than ${min.toLocaleDateString("en-IN")}`,
       });
     }
 
-    const now = new Date();
-    let planAt = null;
+    const shortNotice = planAt - now < ESCALATION_NOTICE_HOURS * 60 * 60 * 1000;
 
-    if (plan_date) {
-      // The form sends plan_date as the combined date + time instant.
-      planAt = new Date(plan_date);
-      if (Number.isNaN(planAt.getTime()) || !TIME_RE.test(plan_time || "")) {
-        return res.status(400).json({
-          success: false,
-          message: "Please pick both a plan date and a plan time",
-        });
-      }
-      if (planAt <= now) {
-        return res.status(400).json({
-          success: false,
-          message: "The plan date and time must be in the future",
-        });
-      }
-      const min = minPlanDate(priority);
-      if (planAt < min) {
-        return res.status(400).json({
-          success: false,
-          message: `For ${priority || "this"} priority, the plan date can't be earlier than ${min.toLocaleDateString("en-IN")}`,
-        });
-      }
-    }
-
-    const shortNotice =
-      !!planAt && planAt - now < ESCALATION_NOTICE_HOURS * 60 * 60 * 1000;
+    const [raiserHr, assigneeHr] = await Promise.all([
+      hrLookup(req.user.email),
+      hrLookup(TICKET_ADMIN_EMAIL),
+    ]);
 
     const ticket = await Ticket.create({
       title: title.trim(),
@@ -190,13 +213,16 @@ router.post("/", async (req, res) => {
       attachment_link: attachment_link || "",
       attachment_file_url: attachment_file_url || "",
       plan_date: planAt,
-      plan_time: planAt ? plan_time : "",
+      plan_time,
       short_notice: shortNotice,
       cc: normalizeCc(cc),
       raised_by_id: req.user.id,
       raised_by_name: req.user.name,
       raised_by_email: req.user.email,
       raised_by_role: req.user.role,
+      raised_by_designation: raiserHr?.designation || "",
+      assigned_to_name: assigneeHr?.name || "Admin",
+      assigned_to_designation: assigneeHr?.designation || "",
       activity: [
         {
           author_id: req.user.id,
@@ -215,164 +241,108 @@ router.post("/", async (req, res) => {
       );
     }
 
-    const mailTicket = ticket.attachment_file_url
-      ? {
-          ...ticket.toObject(),
-          attachment_file_url: `${req.protocol}://${req.get("host")}${ticket.attachment_file_url}`,
-        }
-      : ticket;
+    sendTicketMail(ticket, {
+      isNew: true,
+      actorEmail: req.user.email,
+      headline: `A new ticket has been raised by ${ticket.raised_by_name}.`,
+      attachmentUrl: absoluteUrl(req, ticket.attachment_file_url),
+    }).catch((err) => console.error("Ticket created mail failed:", err));
 
-    sendTicketCreatedMail(mailTicket).catch((err) =>
-      console.error("Ticket created mail failed:", err)
-    );
-
-    res.json({
-      success: true,
-      data: ticket,
-    });
+    res.json({ success: true, data: ticket });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
 //
-// MANAGE TICKET (status / priority / done date) — admin only.
-// plan_date is intentionally NOT editable here — it's set once by the
-// raiser at creation and locked afterward.
+// ADD STATUS + REMARK — anyone in the chain (assignee/admin, requester,
+// anyone kept in CC), as many times as needed. Only the assignee side can
+// change the status; everyone else adds a remark. The assignee can also
+// add people to CC. Every update is emailed into the ticket's thread.
 //
-router.put("/:id/manage", ticketAdminOnly, async (req, res) => {
+router.post("/:id/updates", async (req, res) => {
   try {
     const ticket = await Ticket.findById(req.params.id);
 
     if (!ticket) {
-      return res.status(404).json({
-        success: false,
-        message: "Ticket not found",
-      });
+      return res.status(404).json({ success: false, message: "Ticket not found" });
+    }
+    if (!inChain(req, ticket)) {
+      return res.status(403).json({ success: false, message: "You are not part of this ticket" });
     }
 
-    const { status, priority, done_date, remarks, cc } = req.body;
+    const admin = isTicketAdmin(req);
+    const remark = String(req.body.remark || "").trim();
+    const status = req.body.status && req.body.status !== ticket.status ? req.body.status : "";
 
-    const changes = [];
-
-    const newCc = normalizeCc(cc).filter((e) => !ticket.cc.includes(e));
-    if (newCc.length) {
-      ticket.cc = [...ticket.cc, ...newCc];
-      changes.push(`Added to CC: ${newCc.join(", ")}`);
+    if (status && !admin) {
+      return res.status(403).json({ success: false, message: "Only the assignee can change the status" });
+    }
+    if (status && !SETTABLE_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Status must be one of: ${SETTABLE_STATUSES.join(", ")}` });
     }
 
-    if (status && status !== ticket.status) {
-      changes.push(`Status changed from "${ticket.status}" to "${status}"`);
+    const newCc = admin ? normalizeCc(req.body.cc).filter((e) => !ticket.cc.includes(e)) : [];
+
+    if (!status && !remark && !newCc.length) {
+      return res.status(400).json({ success: false, message: "Add a remark or change the status" });
+    }
+
+    // The raiser is always "Requester", even if they're also an admin.
+    const role = isRaiser(req, ticket) ? "Requester" : admin ? "Assignee" : "CC";
+    const hr = await hrLookup(req.user.email);
+
+    if (status) {
+      const previous = ticket.status;
       ticket.status = status;
-      ticket.done_date = ["Resolved", "Closed"].includes(status) ? (ticket.done_date || new Date()) : null;
-    }
-
-    if (priority && priority !== ticket.priority) {
-      changes.push(`Priority changed from "${ticket.priority}" to "${priority}"`);
-      ticket.priority = priority;
-    }
-
-    if (done_date !== undefined) {
-      ticket.done_date = done_date || null;
-    }
-
-    if (remarks !== undefined && remarks !== ticket.remarks) {
-      ticket.remarks = remarks;
-      if (remarks) changes.push(`Remarks: "${remarks}"`);
-    }
-
-    if (changes.length) {
+      ticket.done_date = DONE_STATUSES.includes(status) ? (ticket.done_date || new Date()) : null;
       ticket.activity.push({
         author_id: req.user.id,
         author_name: req.user.name,
         action: "status_change",
-        message: changes.join("; "),
+        message: `Status changed from "${previous}" to "${status}"`,
+      });
+    }
+
+    if (newCc.length) {
+      ticket.cc = [...ticket.cc, ...newCc];
+      ticket.activity.push({
+        author_id: req.user.id,
+        author_name: req.user.name,
+        action: "comment",
+        message: `Added to CC: ${newCc.join(", ")}`,
+      });
+    }
+
+    if (status || remark) {
+      ticket.updates.push({
+        author_id: req.user.id,
+        author_name: req.user.name,
+        author_email: req.user.email,
+        author_designation: hr?.designation || "",
+        author_role: role,
+        status,
+        remark,
       });
     }
 
     await ticket.save();
 
-    if (status && changes.length) {
-      sendTicketStatusUpdateMail(ticket).catch((err) =>
-        console.error("Ticket status update mail failed:", err)
-      );
-    }
+    const headline = status
+      ? `${req.user.name} changed the status to "${status}"${remark ? " and added a remark" : ""}.`
+      : remark
+        ? `${req.user.name} added a remark.`
+        : `${req.user.name} added ${newCc.join(", ")} to CC.`;
 
-    res.json({
-      success: true,
-      data: ticket,
-    });
+    sendTicketMail(ticket, {
+      actorEmail: req.user.email,
+      headline,
+      attachmentUrl: absoluteUrl(req, ticket.attachment_file_url),
+    }).catch((err) => console.error("Ticket update mail failed:", err));
+
+    res.json({ success: true, data: ticket });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-});
-
-//
-// REQUEST FOLLOW-UP — raiser only, manual (not automated/scheduled). Lets
-// the person who raised the ticket send a one-off reminder email to the
-// admin with a message, instead of waiting silently.
-//
-router.post("/:id/followup", async (req, res) => {
-  try {
-    const ticket = await Ticket.findById(req.params.id);
-
-    if (!ticket) {
-      return res.status(404).json({
-        success: false,
-        message: "Ticket not found",
-      });
-    }
-
-    if (ticket.raised_by_id !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: "Only the person who raised this ticket can request a follow-up",
-      });
-    }
-
-    if (!OPEN_STATUSES.includes(ticket.status)) {
-      return res.status(400).json({
-        success: false,
-        message: "This ticket is already closed — nothing to follow up on",
-      });
-    }
-
-    const message = req.body.message?.trim();
-    if (!message) {
-      return res.status(400).json({
-        success: false,
-        message: "A message is required to request a follow-up",
-      });
-    }
-
-    ticket.activity.push({
-      author_id: req.user.id,
-      author_name: req.user.name,
-      action: "followup",
-      message,
-    });
-
-    await ticket.save();
-
-    sendTicketFollowupMail(ticket, message).catch((err) =>
-      console.error("Ticket follow-up mail failed:", err)
-    );
-
-    res.json({
-      success: true,
-      data: ticket,
-    });
-  } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
@@ -382,15 +352,9 @@ router.post("/:id/followup", async (req, res) => {
 router.delete("/:id", ticketAdminOnly, async (req, res) => {
   try {
     await Ticket.findByIdAndDelete(req.params.id);
-
-    res.json({
-      success: true,
-    });
+    res.json({ success: true });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 

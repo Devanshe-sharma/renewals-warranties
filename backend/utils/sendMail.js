@@ -18,7 +18,9 @@ transporter.verify((error, success) => {
   }
 });
 
-const sendMail = async ({ to, cc = [], subject, html, attachments }) => {
+// messageId / inReplyTo / references are optional threading headers (see
+// mailer/services/sendTicketMail.js).
+const sendMail = async ({ to, cc = [], subject, html, attachments, messageId, inReplyTo, references }) => {
   try {
 
     if (!to) {
@@ -39,6 +41,9 @@ const sendMail = async ({ to, cc = [], subject, html, attachments }) => {
       subject,
       html,
       ...(attachments && attachments.length ? { attachments } : {}),
+      ...(messageId ? { messageId } : {}),
+      ...(inReplyTo ? { inReplyTo } : {}),
+      ...(references ? { references } : {}),
     };
 
     const info = await transporter.sendMail(mailOptions);
