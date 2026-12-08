@@ -5,6 +5,7 @@
 // also carries PAN, bank details, Aadhaar, etc. that this app has no
 // business holding onto. Cached briefly since it's ~140 full records.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EXITED = ["Left", "Already Left"];
 
 let cache = { data: null, fetchedAt: 0 };
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -23,7 +24,9 @@ async function getHrEmployees() {
 
   const seen = new Set();
   const employees = records
-    .filter((r) => r.joiningStatus === "Joined")
+    // Joined and still here — a mailbox like admin@ is handed to the next
+    // person, so the leaver's record would otherwise win the email lookup.
+    .filter((r) => r.joiningStatus === "Joined" && !EXITED.includes(String(r.exitStatus || "").trim()))
     .map((r) => ({
       name: (r.name || "").trim(),
       email: String(r.officialEmail || "").trim().toLowerCase(),

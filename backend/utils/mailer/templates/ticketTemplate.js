@@ -82,6 +82,7 @@ module.exports = (ticket, headline, attachmentUrl) => {
             Done by: <b>${ticket.done_date ? fmtDateTime(ticket.done_date) : "—"}</b>
             ${turnaround ? `<br/>${esc(turnaround)}` : ""}
             <br/>Status &amp; Score: <b>${esc(label)}${score !== null ? `; ${score}` : ""}</b>
+            ${score === null && ticket.plan_date && label !== "Closed" ? `<br/><span style="color:#15803D;">Within time — no score yet</span>` : ""}
           </td>
         </tr>
         <tr>
@@ -102,8 +103,8 @@ module.exports = (ticket, headline, attachmentUrl) => {
         </tr>
         <tr>
           <td style="${th}">Legend:<br/>Status &amp; Score</td>
-          <td style="${td}"></td>
-          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1 per day past Action Needed By<br/>Closed Late = -1 per day late</td>
+          <td style="${td} color:#6B7280;">A score is given only once the ticket is closed, or when Action Needed By has passed.</td>
+          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1 for each day past Action Needed By<br/>Closed Late = -1 for each day closed late</td>
         </tr>
       </table>
 
