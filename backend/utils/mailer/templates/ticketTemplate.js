@@ -103,8 +103,8 @@ module.exports = (ticket, headline, attachmentUrl) => {
         </tr>
         <tr>
           <td style="${th}">Legend:<br/>Status &amp; Score</td>
-          <td style="${td} color:#6B7280;">A score is given only once the ticket is closed, or when Action Needed By has passed.</td>
-          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1 for each day past Action Needed By<br/>Closed Late = -1 for each day closed late</td>
+          <td style="${td} color:#6B7280;">Scored by date only: closing any time on the Action Needed By date is in time. A score is given once the ticket is closed, or after that date has passed.</td>
+          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1 for each day after the Action Needed By date<br/>Closed Late = -1 for each day closed after that date</td>
         </tr>
       </table>
 
