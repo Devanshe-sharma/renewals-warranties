@@ -42,13 +42,23 @@ const QUICK_FILTERS = {
   late: (t) => ticketScore(t).label === "Closed Late",
 };
 
+// "07 Dec 2026" / "07 Dec 2026, 8:48 pm" — dd mmm yyyy everywhere on this page.
+// Built by hand: some browsers' en-GB "short" month gives "Sept".
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fmtDate = (d) => {
+  if (!d) return "—";
+  const x = new Date(d);
+  return `${String(x.getDate()).padStart(2, "0")} ${MONTHS[x.getMonth()]} ${x.getFullYear()}`;
+};
 const fmtDateTime = (d) =>
-  d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "2-digit", hour: "numeric", minute: "2-digit" }) : "—";
+  d
+    ? `${fmtDate(d)}, ${new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })}`
+    : "—";
 
 // Action Needed By, plus the time when the raiser picked one (older tickets are date-only).
 const formatPlan = (t) => {
   if (!t.plan_date) return "—";
-  return t.plan_time ? fmtDateTime(t.plan_date) : new Date(t.plan_date).toLocaleDateString("en-IN");
+  return t.plan_time ? fmtDateTime(t.plan_date) : fmtDate(t.plan_date);
 };
 
 const SCORE_COLORS = {
@@ -545,7 +555,7 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
             <div key={i} style={activityRow}>
               <b>{a.action === "followup" ? "🔔 " : ""}{a.author_name}</b>: {a.message}
               <span style={activityTime}>
-                {new Date(a.created_at).toLocaleString("en-IN")}
+                {fmtDateTime(a.created_at)}
               </span>
             </div>
           ))}

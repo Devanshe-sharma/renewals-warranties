@@ -14,12 +14,19 @@ const esc = (s) =>
 
 const multiline = (s) => esc(s).replace(/\r?\n/g, "<br/>");
 
-// "04 Dec 26 11:30 AM", always in IST (the server runs in UTC).
+// "04 Dec 2026 11:30 AM", always in IST (the server runs in UTC). The month
+// is built by hand — some ICU versions abbreviate September as "Sept".
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function fmtDateTime(d, withTime = true) {
   if (!d) return "—";
-  const opts = { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "2-digit" };
-  if (withTime) Object.assign(opts, { hour: "numeric", minute: "2-digit", hour12: true });
-  return new Date(d).toLocaleString("en-IN", opts).replace(/,/g, "").replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata", day: "2-digit", month: "numeric", year: "numeric",
+      hour: "numeric", minute: "2-digit", hour12: true,
+    }).formatToParts(new Date(d)).map((x) => [x.type, x.value])
+  );
+  const date = `${p.day} ${MONTHS[Number(p.month) - 1]} ${p.year}`;
+  return withTime ? `${date} ${p.hour}:${p.minute} ${String(p.dayPeriod).toUpperCase()}` : date;
 }
 
 const person = (name, designation) =>
