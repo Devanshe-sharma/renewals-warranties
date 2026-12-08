@@ -1,12 +1,26 @@
 // Ticket Status & Score, judged against the raiser's "Action Needed By"
 // (plan_date):
-//   Closed (In Time) = 0   — done on or before the deadline
-//   Closed Late      = -1  — done after the deadline
-//   Overdue          = -1  — still open past the deadline
+//   Closed (In Time) = 0          — done on or before the deadline
+//   Overdue          = -1 per day — still open past the deadline
+//   Closed Late      = -1 per day — done after the deadline
+// "Per day" counts calendar days (IST) from the planned day: on 8 Dec a
+// ticket planned for 6 Dec is -2, for 7 Dec is -1. A ticket that is late
+// but still on its planned day counts as -1, so late is never 0.
 // Open tickets still within their deadline have no score yet (null), and so
 // do older tickets raised before a deadline was required.
 // Mirrored in frontend/src/pages/tickets/ticketScore.js — keep in sync.
 const DONE_STATUSES = ["Resolved", "Closed"];
+
+// "YYYY-MM-DD" of a moment in India time.
+const istDay = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+// Whole calendar days from the deadline's day to `at`'s day, at least 1.
+function daysLate(deadline, at) {
+  const diff = Math.round((new Date(istDay(at)) - new Date(istDay(deadline))) / 86400000);
+  return Math.max(1, diff);
+}
+
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function ticketScore(ticket, now = new Date()) {
   const deadline = ticket.plan_date ? new Date(ticket.plan_date) : null;
@@ -15,12 +29,13 @@ function ticketScore(ticket, now = new Date()) {
   if (isDone) {
     const doneAt = ticket.done_date ? new Date(ticket.done_date) : null;
     if (!deadline || !doneAt) return { label: "Closed", score: null };
-    return doneAt <= deadline
-      ? { label: "Closed (In Time)", score: 0 }
-      : { label: "Closed Late", score: -1 };
+    if (doneAt <= deadline) return { label: "Closed (In Time)", score: 0 };
+    return { label: "Closed Late", score: -daysLate(deadline, doneAt) };
   }
 
-  if (deadline && now > deadline) return { label: "Overdue", score: -1 };
+  if (deadline && now > deadline) {
+    return { label: "Overdue", score: -daysLate(deadline, now) };
+  }
   return { label: ticket.status || "Open", score: null };
 }
 
@@ -30,7 +45,6 @@ function formatTurnaround(from, to) {
   const totalHours = Math.max(0, Math.round((new Date(to) - new Date(from)) / 3600000));
   const days = Math.floor(totalHours / 24);
   const hours = totalHours % 24;
-  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const parts = [];
   if (days) parts.push(plural(days, "Day"));
   if (hours || !days) parts.push(plural(hours, "hour"));

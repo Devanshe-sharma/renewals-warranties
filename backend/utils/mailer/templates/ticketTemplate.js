@@ -103,7 +103,7 @@ module.exports = (ticket, headline, attachmentUrl) => {
         <tr>
           <td style="${th}">Legend:<br/>Status &amp; Score</td>
           <td style="${td}"></td>
-          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1<br/>Closed Late = -1</td>
+          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1 per day past Action Needed By<br/>Closed Late = -1 per day late</td>
         </tr>
       </table>
 
