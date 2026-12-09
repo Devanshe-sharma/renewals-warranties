@@ -51,7 +51,7 @@ function detailsTable(t) {
     ${row("Return", t.returnRequired === "Yes" ? `${fmtDate(t.returnDate)} · ${esc(t.returnTime || "Any time")} · ${esc(t.returnMode)}` : "Not required")}
     ${row("Hotel", t.hotel === "Yes" ? `${esc(t.hotelAddress || "-")} · ${fmtDate(t.checkin)} – ${fmtDate(t.checkout)}` : "Not required")}
     ${row("Journey / Booking Type", `${esc(t.journeyType)}${t.unplannedApproved ? ` (approved: ${esc(t.unplannedApproved)})` : ""} · ${esc(t.bookingType)}`)}
-    ${row("Estimated Budget", money(t.estimate))}
+    ${row("Estimated Total Travel Cost", money(t.estimate))}
     ${row("Petty Cash", t.pettyCash === "Yes" ? `Yes — ${money(t.pettyCashAmount)}` : "Not required")}
     ${row("Related Event", t.eventName ? `${esc(t.eventName)}${t.eventDate ? ` (event date ${fmtDate(t.eventDate)})` : ""}` : "Not linked to an event")}
     ${t.eventName ? row("Event Created On", fmtDateTime(t.eventCreatedAt)) : ""}
@@ -73,8 +73,20 @@ function layout(intro, t, { button, footer } = {}) {
   </body></html>`;
 }
 
-// One subject per request so every mail about it threads together.
-const subject = (t, tag) => `Travel Request ${t.travel_id}: ${t.employee} – ${t.from} → ${t.to}${tag ? ` [${tag}]` : ""}`;
+// Every mail about one travel request (submitted, approved / rejected,
+// booked / cancelled, reminders, escalations) goes into ONE email thread:
+// the first mail carries a fixed Message-ID derived from the request, and
+// every later mail replies to it (In-Reply-To / References) with the same
+// "Re:" subject — what Gmail/Outlook use to thread. What each mail is about
+// is said in its opening line, not the subject (a changed subject splits
+// the thread).
+const threadId = (t) => `<travel-${t._id}@briskolive.com>`;
+const thread = (t, isFirst = false) => {
+  const subject = `Travel Request ${t.travel_id}: ${t.employee} – ${t.from} → ${t.to}`;
+  return isFirst
+    ? { subject, messageId: threadId(t) }
+    : { subject: `Re: ${subject}`, inReplyTo: threadId(t), references: [threadId(t)] };
+};
 
 const approvalsLink = () => `${APP_URL()}/travel?tab=approvals`;
 const adminLink = () => `${APP_URL()}/travel?tab=admin`;
@@ -88,7 +100,7 @@ async function sendSubmittedToManager(t) {
     return sendMail({
       to: clean(MAIL.ADMIN).join(","),
       cc: clean([t.employeeEmail]),
-      subject: subject(t, "Manager email missing"),
+      ...thread(t, true),
       html: layout(
         `A travel request was submitted but no email address was found for the approving manager <b>${esc(t.manager)}</b>. Please forward it to them for approval.`,
         t
@@ -98,7 +110,7 @@ async function sendSubmittedToManager(t) {
   return sendMail({
     to: to.join(","),
     cc: clean([t.employeeEmail]),
-    subject: subject(t),
+    ...thread(t, true),
     html: layout(`Dear ${esc(t.manager)},<br/><br/><b>${esc(t.employee)}</b> has raised a travel request that needs your approval.`, t, {
       button: { href: approvalsLink(), label: "Review & Approve" },
     }),
@@ -110,7 +122,7 @@ async function sendApprovedToAdmin(t) {
   return sendMail({
     to: clean(MAIL.ADMIN).join(","),
     cc: clean([t.employeeEmail, t.managerEmail]),
-    subject: subject(t, "Approved"),
+    ...thread(t),
     html: layout(
       `The travel request below was <b>approved by ${esc(t.managerActionBy || t.manager)}</b>. Please arrange the tickets by <b>${fmtDateTime(t.adminDueAt)}</b> (2-day booking window).`,
       t,
@@ -127,7 +139,7 @@ async function sendRejectedToEmployee(t) {
   return sendMail({
     to: clean([t.employeeEmail]).join(",") || clean(MAIL.ADMIN).join(","),
     cc: clean([t.managerEmail]),
-    subject: subject(t, "Rejected"),
+    ...thread(t),
     html: layout(`Your travel request was <b>rejected by ${esc(t.managerActionBy || t.manager)}</b>.`, t, {
       footer: `<p><b>Remarks:</b> ${esc(t.managerRemarks || "-")}</p>`,
       button: { href: myLink(), label: "View My Requests" },
@@ -145,7 +157,7 @@ async function sendAdminOutcome(t) {
   return sendMail({
     to: clean([t.employeeEmail]).join(",") || clean([t.managerEmail]).join(","),
     cc: clean([t.managerEmail, ...MAIL.ADMIN]),
-    subject: subject(t, booked ? "Booked" : "Cancelled"),
+    ...thread(t),
     attachments: files,
     html: layout(
       booked ? `Your travel has been <b>booked</b> by ${esc(t.adminActionBy || "Admin")}.` : `Your travel request was <b>cancelled</b> by ${esc(t.adminActionBy || "Admin")}.`,
@@ -166,7 +178,7 @@ async function sendManagerReminder(t) {
   return sendMail({
     to: clean([t.managerEmail]).join(","),
     cc: clean([t.employeeEmail]),
-    subject: subject(t, "Reminder: approval pending"),
+    ...thread(t),
     html: layout(`Reminder: this travel request has been waiting for your approval since ${fmtDateTime(t.createdAt)}.`, t, {
       button: { href: approvalsLink(), label: "Review & Approve" },
     }),
@@ -177,7 +189,7 @@ async function sendManagerEscalation(t) {
   return sendMail({
     to: clean(MAIL.MANAGEMENT).join(","),
     cc: clean([t.managerEmail, t.employeeEmail]),
-    subject: subject(t, "Escalation: manager approval overdue"),
+    ...thread(t),
     html: layout(
       `<b>Escalation:</b> this travel request has not been approved or rejected by <b>${esc(t.manager)}</b> for over 48 hours (raised ${fmtDateTime(t.createdAt)}).`,
       t,
@@ -190,7 +202,7 @@ async function sendAdminReminder(t) {
   return sendMail({
     to: clean(MAIL.ADMIN).join(","),
     cc: [],
-    subject: subject(t, "Reminder: booking pending"),
+    ...thread(t),
     html: layout(`Reminder: this approved travel request still needs tickets. Booking is due by <b>${fmtDateTime(t.adminDueAt)}</b>.`, t, {
       button: { href: adminLink(), label: "Open Admin Queue" },
     }),
@@ -201,7 +213,7 @@ async function sendAdminEscalation(t) {
   return sendMail({
     to: clean(MAIL.MANAGEMENT).join(","),
     cc: clean([...MAIL.ADMIN, t.managerEmail, t.employeeEmail]),
-    subject: subject(t, "Escalation: booking overdue"),
+    ...thread(t),
     html: layout(
       `<b>Escalation:</b> Admin has not booked this approved travel request within the 2-day window (due ${fmtDateTime(t.adminDueAt)}). Admin scoring of -1 per day late applies until it is booked.`,
       t,

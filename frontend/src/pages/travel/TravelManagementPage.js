@@ -157,7 +157,7 @@ export default function TravelManagementPage({ onNew }) {
   const countOf = (key) => rows.filter(QUICK_FILTERS[key]).length;
   const totalEstimate = rows.reduce((a, t) => a + (+t.estimate || 0), 0);
   const statCards = [
-    { key: "all", label: "Requests", value: rows.length, accent: "#6B7280", sub: `Est. budget ${money(totalEstimate)}` },
+    { key: "all", label: "Requests", value: rows.length, accent: "#6B7280", sub: `Est. travel cost ${money(totalEstimate)}` },
     { key: "pendingMgr", label: "Awaiting Manager", value: countOf("pendingMgr"), accent: "#D97706" },
     { key: "pendingAdm", label: "Awaiting Admin Booking", value: countOf("pendingAdm"), accent: "#2563EB" },
     { key: "overdueAdm", label: "Booking Overdue", value: countOf("overdueAdm"), accent: "#DC2626" },
@@ -226,7 +226,7 @@ export default function TravelManagementPage({ onNew }) {
                       {[
                         ["Travel ID"], ["Employee"], ["Category", "rw-col-lg"], ["Department", "rw-col-lg"],
                         ["Route"], ["Departure"], ["Return", "rw-col-md"], ["Hotel", "rw-col-lg"],
-                        ["Estimate", "rw-col-md"], ["Event → Request", "rw-col-md"], ["Approving Manager"],
+                        ["Est. Travel Cost", "rw-col-md"], ["Event → Request", "rw-col-md"], ["Approving Manager"],
                         ["Status"], ["Admin Booking"], ["Requested On", "rw-col-lg"], ["Action"],
                       ].map(([h, cls]) => (
                         <th key={h} className={cls} style={s.th}>{h}</th>
@@ -261,7 +261,7 @@ export default function TravelManagementPage({ onNew }) {
                         <td className="rw-col-lg" data-label="Hotel" style={s.td}>
                           {t.hotel === "Yes" ? <div>{t.hotelAddress || "—"}<div style={s.sub}>{fmtDate(t.checkin)} – {fmtDate(t.checkout)}</div></div> : <span style={s.sub}>Not required</span>}
                         </td>
-                        <td className="rw-col-md" data-label="Estimate" style={{ ...s.td, whiteSpace: "nowrap" }}>
+                        <td className="rw-col-md" data-label="Est. Travel Cost" style={{ ...s.td, whiteSpace: "nowrap" }}>
                           <div>
                             {money(t.estimate)}
                             {t.bookingCost != null && (
@@ -417,7 +417,7 @@ function DetailsModal({ t, action, onClose }) {
         </Section>
 
         <Section title="Cost">
-          <F label="Estimate">{money(t.estimate)}</F>
+          <F label="Estimated Total Travel Cost">{money(t.estimate)}</F>
           <F label="Petty Cash">{t.pettyCash === "Yes" ? `Yes — ${money(t.pettyCashAmount)}` : "Not required"}</F>
           <F label="Actual booking cost">
             {t.bookingCost != null ? (
@@ -553,7 +553,7 @@ function ActionModal({ action, token, onClose, onDone }) {
               <input type="number" min="0" step="1" inputMode="decimal" placeholder="Actual amount spent"
                 style={{ ...s.input, flex: "1 1 160px", maxWidth: 220 }} value={bookingCost} onChange={(e) => setBookingCost(e.target.value)} />
               <span style={s.sub}>
-                Estimate {money(t.estimate)}
+                Estimated travel cost {money(t.estimate)}
                 {bookingCost !== "" && +bookingCost > +t.estimate && (
                   <b style={{ color: "#b91c1c" }}> · {money(bookingCost - t.estimate)} over</b>
                 )}

@@ -381,7 +381,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
       ["from", "Origin"],
       ["to", "Destination"],
       ["outDate", "Departure Date"],
-      ["estimate", "Estimated Total Budget"],
+      ["estimate", "Estimated Total Travel Cost"],
     ];
     if (askApproval) required.push(["unplannedApproved", "Is this approved?"]);
     if (form.pettyCash === "Yes") required.push(["pettyCashAmount", "Petty Cash Amount"]);
@@ -609,9 +609,9 @@ export default function TravelRequestForm({ onSave, onCancel }) {
           </div>
 
           <hr style={s.hr} />
-          <h3 style={s.h3}>5. Budget &amp; Remarks</h3>
+          <h3 style={s.h3}>5. Travel Cost &amp; Remarks</h3>
           <div className="rw-grid-3">
-            <Field label="Estimated Total Budget (₹) *">{input("estimate", "number", { min: 0, step: 1 })}</Field>
+            <Field label="Estimated Total Travel Cost (₹) *">{input("estimate", "number", { min: 0, step: 1 })}</Field>
             <Field label="Petty Cash Required?">{select("pettyCash", ["Yes", "No"])}</Field>
             {form.pettyCash === "Yes" && (
               <Field label="Petty Cash Amount (₹) *">{input("pettyCashAmount", "number", { min: 1, step: 1 })}</Field>
