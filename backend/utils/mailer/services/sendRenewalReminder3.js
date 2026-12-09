@@ -1,4 +1,4 @@
-const sendMail = require("../../sendMail");
+const { sendInThread } = require("../renewalThread");
 const MAIL     = require("../constants/mailRecipients");
 const template = require("../templates/renewalReminder3Template");
 
@@ -9,7 +9,7 @@ module.exports = async (renewal) => {
   const daysOverdue = Math.round((today - endDate) / 86400000);
   const score = daysOverdue > 0 ? -daysOverdue : 0;
 
-  return await sendMail({
+  return await sendInThread(renewal, {
     to: [
       ...MAIL.ADMIN,
       ...MAIL.MANAGEMENT,
@@ -22,7 +22,6 @@ module.exports = async (renewal) => {
       .filter(Boolean)
       .join(","),
 
-    subject: `FINAL Reminder — ${renewal.item_name} Renewal Overdue (Score: ${score})`,
 
     html: template(renewal, score),
   });

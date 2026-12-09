@@ -63,8 +63,16 @@ const formatPlan = (t) => {
 
 const SCORE_COLORS = {
   "Closed (In Time)": { bg: "#D1FAE5", color: "#065F46" },
-  "Closed Late": { bg: "#FEE2E2", color: "#991B1B" },
+  "Closed Late": { bg: "#FFEDD5", color: "#9A3412" },
   Overdue: { bg: "#FEE2E2", color: "#991B1B" },
+};
+
+// Pastel row tint per legend status (table only). Open tickets still within
+// their date have no score yet and stay white.
+const ROW_TINTS = {
+  "Closed (In Time)": { background: "#F0FDF4", boxShadow: "inset 4px 0 0 #86EFAC" },
+  Overdue: { background: "#FEF2F2", boxShadow: "inset 4px 0 0 #FCA5A5" },
+  "Closed Late": { background: "#FFF7ED", boxShadow: "inset 4px 0 0 #FDBA74" },
 };
 
 function ScoreBadge({ ticket }) {
@@ -319,7 +327,7 @@ export default function TicketsPage({ mineOnly = false }) {
               </thead>
               <tbody>
                 {filteredTickets.map((ticket) => (
-                  <tr key={ticket._id} style={row}>
+                  <tr key={ticket._id} style={{ ...row, ...ROW_TINTS[ticketScore(ticket).label] }}>
                     <td className="rw-col-md" data-label="Raised At" style={cell} onClick={() => setSelectedId(ticket._id)}>
                       {fmtDateTime(ticket.createdAt)}
                     </td>

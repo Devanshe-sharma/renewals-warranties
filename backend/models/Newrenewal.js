@@ -71,6 +71,10 @@ const NewrenewalSchema = new mongoose.Schema(
     renewal_status:            { type: String,  default: 'not_yet_due' },
     renewal_status_updated_at: { type: Date,    default: null  },
     past_renewals:             { type: Array,   default: []    },
+    // ── Email thread for the current renewal period ──
+    // (see utils/mailer/renewalThread.js)
+    mail_thread_id:            { type: String,  default: ''    },
+    mail_thread_subject:       { type: String,  default: ''    },
   },
   {
     collection: 'renewals',

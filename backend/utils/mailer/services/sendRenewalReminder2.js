@@ -1,4 +1,4 @@
-const sendMail = require("../../sendMail");
+const { sendInThread } = require("../renewalThread");
 
 const MAIL = require("../constants/mailRecipients");
 
@@ -7,7 +7,7 @@ const template = require("../templates/renewalReminder2Template");
 
 module.exports = async (renewal) => {
 
-  return await sendMail({
+  return await sendInThread(renewal, {
 
     to: [
       ...MAIL.ADMIN,
@@ -21,7 +21,6 @@ module.exports = async (renewal) => {
     .filter(Boolean)
     .join(","),
 
-    subject: `2nd Reminder - ${renewal.item_name} Renewal Approaching`,
 
     html: template(renewal),
 

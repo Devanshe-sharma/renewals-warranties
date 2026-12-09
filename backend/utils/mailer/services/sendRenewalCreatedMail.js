@@ -1,4 +1,4 @@
-const sendMail = require("../../sendMail");
+const { sendNewThread } = require("../renewalThread");
 
 const MAIL = require("../constants/mailRecipients");
 
@@ -6,7 +6,7 @@ const renewalCreatedTemplate = require("../templates/renewalCreatedTemplate");
 
 module.exports = async (renewal) => {
 
-  return await sendMail({
+  return await sendNewThread(renewal, {
 
     to: MAIL.ADMIN.join(","),
 
@@ -18,7 +18,6 @@ module.exports = async (renewal) => {
       .filter(Boolean)
       .join(","),
 
-    subject: `A Renewal Created - ${renewal.item_name}`,
 
     html: renewalCreatedTemplate(renewal),
 

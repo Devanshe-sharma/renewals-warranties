@@ -10,17 +10,17 @@ module.exports = (renewal) => {
 
       <!-- Header -->
       <div style="background: #1e40af; padding: 20px 28px;">
-        <h2 style="margin: 0; color: #fff; font-size: 18px;">New Renewal Created</h2>
+        <h2 style="margin: 0; color: #fff; font-size: 18px;">Renewal Updated</h2>
         <p style="margin: 4px 0 0; color: #BFDBFE; font-size: 13px;">
-          A new renewal item has been successfully added to the system.
+          A renewal has been recorded for this item — this starts its next renewal period.
         </p>
       </div>
 
       <!-- Info Banner -->
       <div style="background: #EFF6FF; border-left: 4px solid #2563EB; padding: 12px 20px;">
         <p style="margin: 0; font-size: 13px; color: #1e40af;">
-          Item <b>${renewal.item_name || "—"}</b> has been created.
-          Renewal is due on <b>${fmtDate(renewal.end_date)}</b>.
+          Item <b>${renewal.item_name || "—"}</b> has been renewed.
+          The next renewal is due on <b>${fmtDate(renewal.end_date)}</b>.
         </p>
       </div>
 
