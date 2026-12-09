@@ -5,6 +5,8 @@ const Ticket = require("../models/Ticket");
 const { getHrEmployees } = require("../utils/hrEmployees");
 const { reportTicketEscalation } = require("../utils/hrTicketEscalation");
 const sendTicketMail = require("../utils/mailer/services/sendTicketMail");
+const { getOffDays } = require("../utils/workCalendar");
+const { workingHoursBetween } = require("../utils/ticketScore");
 
 // Statuses the assignee can set from the Status + Remark thread.
 const SETTABLE_STATUSES = ["Open", "In Progress", "Closed"];
@@ -41,7 +43,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PLAN_DAYS_BY_PRIORITY = { Critical: 0, Medium: 2, Low: 4 };
 
 // A ticket raised with less than this much notice before its Action Needed
-// By date/time is escalated on the HR-Forms dashboard.
+// By date/time is escalated on the HR-Forms dashboard. Working hours only:
+// the admin's week-offs, holidays and leave days don't count.
 const ESCALATION_NOTICE_HOURS = 24;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -135,12 +138,24 @@ router.get("/", async (req, res) => {
     if (req.query.status) filter.status = req.query.status;
     if (req.query.priority) filter.priority = req.query.priority;
 
-    const tickets = await Ticket.find(filter).sort({ createdAt: -1 });
+    const [tickets, offDays] = await Promise.all([
+      Ticket.find(filter).sort({ createdAt: -1 }),
+      getOffDays(),
+    ]);
 
-    res.json({ success: true, data: tickets });
+    // offDays: the admin's non-working days, for the page's score.
+    res.json({ success: true, data: tickets, offDays });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
+});
+
+//
+// The admin's non-working days (HR-Forms) — the raise form uses them for its
+// short-notice warning.
+//
+router.get("/calendar", async (req, res) => {
+  res.json({ success: true, offDays: await getOffDays() });
 });
 
 //
@@ -199,7 +214,8 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const shortNotice = planAt - now < ESCALATION_NOTICE_HOURS * 60 * 60 * 1000;
+    const offDays = new Set(await getOffDays());
+    const shortNotice = workingHoursBetween(now, planAt, offDays) < ESCALATION_NOTICE_HOURS;
 
     const [raiserHr, assigneeHr] = await Promise.all([
       hrLookup(req.user.email),

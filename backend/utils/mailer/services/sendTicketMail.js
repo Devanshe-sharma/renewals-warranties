@@ -1,6 +1,7 @@
 const sendMail = require("../../sendMail");
 const MAIL = require("../constants/mailRecipients");
 const ticketTemplate = require("../templates/ticketTemplate");
+const { getOffDays } = require("../../workCalendar");
 
 // The portal admin's own mailbox is also EMAIL_USER (the account these
 // emails send from) — never list it as a recipient.
@@ -28,6 +29,9 @@ module.exports = async (ticket, { isNew = false, actorEmail = "", headline, atta
   to = to.filter((e) => e !== EXCLUDE_EMAIL);
 
   const subject = `Ticket ${ticket.ticket_id}: ${ticket.title}`;
+
+  // Loads the admin's off days so the card's score skips them.
+  await getOffDays();
 
   return sendMail({
     to: to.join(","),

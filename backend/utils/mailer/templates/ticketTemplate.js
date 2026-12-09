@@ -58,6 +58,18 @@ function updatesHtml(ticket) {
     .join("");
 }
 
+// The ticket's actual score in the last row. How it's worked out (working
+// days after Action Needed By, etc.) stays in utils/ticketScore.js — the mail
+// only shows the result.
+const SCORE_COLOURS = { "Closed (In Time)": "#15803D", Overdue: "#B91C1C", "Closed Late": "#B91C1C" };
+
+function scoreText(label, score, ticket) {
+  if (score === null) return ticket.plan_date && label !== "Closed" ? "No score yet — within time" : "—";
+  if (score === 0) return "0";
+  const days = -score;
+  return `${score} <span style="font-weight:normal; color:#6B7280;">(${days} working day${days === 1 ? "" : "s"} late)</span>`;
+}
+
 module.exports = (ticket, headline, attachmentUrl) => {
   const { label, score } = ticketScore(ticket);
   const turnaround = ticket.done_date ? formatTurnaround(ticket.createdAt, ticket.done_date) : "";
@@ -89,7 +101,6 @@ module.exports = (ticket, headline, attachmentUrl) => {
             Done by: <b>${ticket.done_date ? fmtDateTime(ticket.done_date) : "—"}</b>
             ${turnaround ? `<br/>${esc(turnaround)}` : ""}
             <br/>Status &amp; Score: <b>${esc(label)}${score !== null ? `; ${score}` : ""}</b>
-            ${score === null && ticket.plan_date && label !== "Closed" ? `<br/><span style="color:#15803D;">Within time — no score yet</span>` : ""}
           </td>
         </tr>
         <tr>
@@ -109,9 +120,9 @@ module.exports = (ticket, headline, attachmentUrl) => {
           <td style="${td}">${ticket.cc?.length ? `CC: ${esc(ticket.cc.join(", "))}` : "—"}</td>
         </tr>
         <tr>
-          <td style="${th}">Legend:<br/>Status &amp; Score</td>
-          <td style="${td} color:#6B7280;">Scored by date only: closing any time on the Action Needed By date is in time. A score is given once the ticket is closed, or after that date has passed.</td>
-          <td style="${td}">Closed (In Time) = 0<br/>Overdue = -1 for each day after the Action Needed By date<br/>Closed Late = -1 for each day closed after that date</td>
+          <td style="${th}">Status &amp; Score</td>
+          <td style="${td} font-weight:bold; color:${SCORE_COLOURS[label] || "#222"};">${esc(label)}</td>
+          <td style="${td} font-weight:bold; color:${SCORE_COLOURS[label] || "#222"};">${scoreText(label, score, ticket)}</td>
         </tr>
       </table>
 

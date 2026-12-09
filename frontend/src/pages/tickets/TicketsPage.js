@@ -4,7 +4,7 @@ import Modal from "../../components/Modal";
 import RaiseTicketForm from "./RaiseTicketForm";
 import CcPicker from "./CcPicker";
 import { UserContext } from "../../context/UserContext";
-import { ticketScore, formatTurnaround } from "./ticketScore";
+import { ticketScore, formatTurnaround, setOffDays } from "./ticketScore";
 import {
   StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
   matchesSearch, inDateRange, uniqueValues,
@@ -126,6 +126,9 @@ export default function TicketsPage({ mineOnly = false }) {
       const data = await res.json();
 
       if (data.success) {
+        // The admin's week-offs / holidays / leave (HR-Forms) — set before the
+        // tickets so every score below skips them.
+        setOffDays(data.offDays);
         setTickets(data.data);
       }
     } catch (err) {

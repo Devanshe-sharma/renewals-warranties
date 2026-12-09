@@ -1,6 +1,7 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { UserContext } from "../../context/UserContext";
 import CcPicker from "./CcPicker";
+import { workingHoursBetween } from "./ticketScore";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 
@@ -39,6 +40,16 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
   const [error, setError] = useState("");
 
   const [cc, setCc] = useState([]);
+
+  // The admin's week-offs / holidays / leave (HR-Forms) — don't count towards
+  // the 24 hours of notice. Same rule the server applies on submit.
+  const [offDays, setOffDaysState] = useState(() => new Set());
+  useEffect(() => {
+    fetch(`${API}/api/tickets/calendar`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((d) => d.success && setOffDaysState(new Set(d.offDays || [])))
+      .catch(() => {});
+  }, [token]);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -206,10 +217,12 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
           </span>
           {(() => {
             const planAt = planInstant(form.plan_date, form.plan_time);
-            const hoursLeft = planAt ? (planAt - new Date()) / 3600000 : null;
-            return hoursLeft !== null && hoursLeft > 0 && hoursLeft < ESCALATION_NOTICE_HOURS ? (
+            const now = new Date();
+            const hoursLeft = planAt && planAt > now ? workingHoursBetween(now, planAt, offDays) : null;
+            return hoursLeft !== null && hoursLeft < ESCALATION_NOTICE_HOURS ? (
               <div style={escalationWarning} role="alert">
-                ⚠️ This Action Needed By time is less than {ESCALATION_NOTICE_HOURS} hours away. If you submit,
+                ⚠️ This Action Needed By time is less than {ESCALATION_NOTICE_HOURS} working hours away
+                (week-offs, holidays and the admin's leave days don't count). If you submit,
                 an escalation will be raised against you with HR.
               </div>
             ) : null;

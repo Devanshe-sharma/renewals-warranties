@@ -3,38 +3,76 @@
 //   Closed (In Time) = 0          — done on or before the planned day
 //   Overdue          = -1 per day — still open after the planned day
 //   Closed Late      = -1 per day — done after the planned day
-// Judged by calendar day (IST) only, not the hour: on 8 Dec a ticket planned
-// for 6 Dec is -2, for 7 Dec is -1, and for 8 Dec has no score yet — even
-// if its planned time has passed. Closing it any time on 8 Dec is in time.
+// Judged by calendar day (IST) only, not the hour, and only WORKING days
+// count: week-offs, public holidays and the ticket admin's approved leave
+// (the "off days", from HR-Forms — see utils/workCalendar.js) are skipped.
+// E.g. planned Fri, closed Mon with Sat/Sun off = -1. A ticket planned for
+// today has no score yet, even if its planned time has passed.
 // Open tickets still within their planned day have no score (null), and so
 // do older tickets raised before a deadline was required.
 // Mirrored in frontend/src/pages/tickets/ticketScore.js — keep in sync.
 const DONE_STATUSES = ["Resolved", "Closed"];
 
+const MS_PER_DAY = 86400000;
+const IST_OFFSET_MS = 5.5 * 3600000;
+
 // "YYYY-MM-DD" of a moment in India time.
 const istDay = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const dayNum = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / MS_PER_DAY;
+const ymdOf = (n) => new Date(n * MS_PER_DAY).toISOString().slice(0, 10);
 
-// Whole calendar days from the deadline's day to `at`'s day; 0 or less
-// means not late.
-function daysLate(deadline, at) {
-  return Math.round((new Date(istDay(at)) - new Date(istDay(deadline))) / 86400000);
+// Off days ("YYYY-MM-DD") used when a caller doesn't pass its own — set from
+// the HR-Forms working calendar whenever it is (re)loaded.
+let defaultOffDays = new Set();
+function setOffDays(days) {
+  defaultOffDays = new Set(days || []);
+}
+
+// Working days after the deadline's day, up to and including `at`'s day;
+// 0 means not late.
+function daysLate(deadline, at, offDays) {
+  const from = dayNum(istDay(deadline));
+  const to = dayNum(istDay(at));
+  if (to - from > 2000) return to - from; // nonsense dates — don't loop forever
+  let late = 0;
+  for (let n = from + 1; n <= to; n += 1) if (!offDays.has(ymdOf(n))) late += 1;
+  return late;
+}
+
+// Hours between two moments, leaving out every off day (00:00–24:00 IST).
+// Used for the short-notice escalation: less than 24 working hours.
+function workingHoursBetween(from, to, offDays = defaultOffDays) {
+  const start = new Date(from).getTime();
+  const end = new Date(to).getTime();
+  if (!(end > start)) return 0;
+  let ms = end - start;
+  const first = dayNum(istDay(start));
+  const last = dayNum(istDay(end));
+  if (last - first > 2000) return ms / 3600000; // nonsense dates — don't loop forever
+  for (let n = first; n <= last; n += 1) {
+    if (!offDays.has(ymdOf(n))) continue;
+    const dayStart = n * MS_PER_DAY - IST_OFFSET_MS;
+    const overlap = Math.min(end, dayStart + MS_PER_DAY) - Math.max(start, dayStart);
+    if (overlap > 0) ms -= overlap;
+  }
+  return ms / 3600000;
 }
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-function ticketScore(ticket, now = new Date()) {
+function ticketScore(ticket, now = new Date(), offDays = defaultOffDays) {
   const deadline = ticket.plan_date ? new Date(ticket.plan_date) : null;
   const isDone = DONE_STATUSES.includes(ticket.status);
 
   if (isDone) {
     const doneAt = ticket.done_date ? new Date(ticket.done_date) : null;
     if (!deadline || !doneAt) return { label: "Closed", score: null };
-    const late = daysLate(deadline, doneAt);
+    const late = daysLate(deadline, doneAt, offDays);
     if (late <= 0) return { label: "Closed (In Time)", score: 0 };
     return { label: "Closed Late", score: -late };
   }
 
-  const late = deadline ? daysLate(deadline, now) : 0;
+  const late = deadline ? daysLate(deadline, now, offDays) : 0;
   if (late > 0) return { label: "Overdue", score: -late };
   return { label: ticket.status || "Open", score: null };
 }
@@ -51,4 +89,4 @@ function formatTurnaround(from, to) {
   return `${parts.join(" ")} (${plural(totalHours, "hour")})`;
 }
 
-module.exports = { ticketScore, formatTurnaround, DONE_STATUSES };
+module.exports = { ticketScore, formatTurnaround, workingHoursBetween, setOffDays, DONE_STATUSES };
