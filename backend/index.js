@@ -32,6 +32,10 @@ app.use('/uploads', express.static(UPLOAD_DIR));
 // session) — has no session of its own yet, so it can't sit behind authMiddleware.
 app.use('/api/auth', authRoutes);
 
+// Read-only scores for other systems — gated by its own x-api-key instead of
+// a login (see routes/externalRoutes.js).
+app.use('/api/external', require('./routes/externalRoutes'));
+
 // Everything else requires a real, verified login from here on — previously
 // these routes had no auth check at all beyond the client-trusted headers
 // on /api/tickets, which anyone could spoof.
