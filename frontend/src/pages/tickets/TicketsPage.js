@@ -29,8 +29,8 @@ const PENDING_STATUSES = ["Open", "In Progress"];
 const DONE_STATUSES = ["Resolved", "Closed"];
 const PRIORITIES = ["Low", "Medium", "Critical"];
 
-// Summary cards double as quick filters. "pending" (the old Pending tab) is
-// the default view; "all" shows every ticket.
+// Summary cards double as quick filters. "all" (every ticket) is the default
+// view; "pending" is the old Pending tab.
 const QUICK_FILTERS = {
   all: () => true,
   pending: (t) => PENDING_STATUSES.includes(t.status),
@@ -68,12 +68,14 @@ const SCORE_COLORS = {
 };
 
 // Pastel row tint per legend status (table only). Open tickets still within
-// their date have no score yet and stay white.
+// their date have no score yet and stay white. The accent is a left border
+// on the row's first cell (box-shadow on a <tr> isn't drawn by Chrome).
 const ROW_TINTS = {
-  "Closed (In Time)": { background: "#F0FDF4", boxShadow: "inset 4px 0 0 #86EFAC" },
-  Overdue: { background: "#FEF2F2", boxShadow: "inset 4px 0 0 #FCA5A5" },
-  "Closed Late": { background: "#FFF7ED", boxShadow: "inset 4px 0 0 #FDBA74" },
+  "Closed (In Time)": { background: "#DCFCE7", accent: "#4ADE80" },
+  Overdue: { background: "#FEE2E2", accent: "#F87171" },
+  "Closed Late": { background: "#FFEDD5", accent: "#FB923C" },
 };
+const rowTint = (t) => ROW_TINTS[ticketScore(t).label];
 
 function ScoreBadge({ ticket }) {
   const { label, score } = ticketScore(ticket);
@@ -100,7 +102,7 @@ export default function TicketsPage({ mineOnly = false }) {
   const showAdminColumns = isAdmin && !mineOnly;
 
   const [tickets, setTickets] = useState([]);
-  const [quick, setQuick] = useState("pending"); // key of QUICK_FILTERS
+  const [quick, setQuick] = useState("all"); // key of QUICK_FILTERS
   const [search, setSearch] = useState("");
   const [priorityF, setPriorityF] = useState("all");
   const [raisedByF, setRaisedByF] = useState("all");
@@ -327,8 +329,8 @@ export default function TicketsPage({ mineOnly = false }) {
               </thead>
               <tbody>
                 {filteredTickets.map((ticket) => (
-                  <tr key={ticket._id} style={{ ...row, ...ROW_TINTS[ticketScore(ticket).label] }}>
-                    <td className="rw-col-md" data-label="Raised At" style={cell} onClick={() => setSelectedId(ticket._id)}>
+                  <tr key={ticket._id} style={{ ...row, background: rowTint(ticket)?.background }}>
+                    <td className="rw-col-md" data-label="Raised At" style={{ ...cell, borderLeft: `4px solid ${rowTint(ticket)?.accent || "transparent"}` }} onClick={() => setSelectedId(ticket._id)}>
                       {fmtDateTime(ticket.createdAt)}
                     </td>
                     <td data-label="Priority" style={cell} onClick={() => setSelectedId(ticket._id)}>
