@@ -20,18 +20,21 @@ const esc = (s) =>
 const multiline = (s) => esc(s).replace(/\r?\n/g, "<br/>");
 
 // "04 Dec 2026, 11:30 AM", always in IST (the server runs in UTC). The month
-// is built by hand — some ICU versions abbreviate September as "Sept".
+// is built by hand — some ICU versions abbreviate September as "Sept" — and
+// so is the 12-hour clock: en-GB's hour12 writes noon / midnight as "0:19 PM".
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function fmtDateTime(d, withTime = true) {
   if (!d) return "";
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
       timeZone: "Asia/Kolkata", day: "2-digit", month: "numeric", year: "numeric",
-      hour: "numeric", minute: "2-digit", hour12: true,
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).formatToParts(new Date(d)).map((x) => [x.type, x.value])
   );
   const date = `${p.day} ${MONTHS[Number(p.month) - 1]} ${p.year}`;
-  return withTime ? `${date}, ${p.hour}:${p.minute} ${String(p.dayPeriod).toUpperCase()}` : date;
+  const h24 = Number(p.hour) % 24;
+  const h12 = h24 % 12 || 12;
+  return withTime ? `${date}, ${h12}:${p.minute} ${h24 < 12 ? "AM" : "PM"}` : date;
 }
 
 // Same pastel scheme as the Tickets page: bar = strong colour, pill = pastel.

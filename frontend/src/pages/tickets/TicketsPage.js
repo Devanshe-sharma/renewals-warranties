@@ -77,6 +77,19 @@ const ROW_TINTS = {
 };
 const rowTint = (t) => ROW_TINTS[ticketScore(t).label];
 
+// Table order: Overdue (most late first) → Due (open, Action Needed By is
+// today / already passed but not yet a working day late, or no date) → Not
+// yet due (soonest first) → Closed (newest first). Days compared in IST.
+const istDay = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+function sortKey(t) {
+  if (!PENDING_STATUSES.includes(t.status)) return [3, -new Date(t.createdAt)];
+  const { label, score } = ticketScore(t);
+  if (label === "Overdue") return [0, score];
+  if (!t.plan_date) return [1, +new Date(t.createdAt)];
+  const plan = +new Date(t.plan_date);
+  return [istDay(t.plan_date) <= istDay(new Date()) ? 1 : 2, plan];
+}
+
 function ScoreBadge({ ticket }) {
   const { label, score } = ticketScore(ticket);
   const colors = SCORE_COLORS[label] || STATUS_COLORS[label] || STATUS_COLORS.Closed;
@@ -181,7 +194,9 @@ export default function TicketsPage({ mineOnly = false }) {
         inDateRange(t.createdAt, dateFrom, dateTo) &&
         matchesSearch(search, t.ticket_id, t.title, t.description, t.raised_by_name, t.assigned_to_name, (t.cc || []).join(" "))
       )
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      .map((t) => ({ t, k: sortKey(t) }))
+      .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1])
+      .map(({ t }) => t);
   }, [tickets, quick, priorityF, raisedByF, dateFrom, dateTo, search]);
 
   const anyFilter = quick !== "all" || !!search || priorityF !== "all" || raisedByF !== "all" || !!dateFrom || !!dateTo;
