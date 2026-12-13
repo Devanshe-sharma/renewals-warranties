@@ -54,9 +54,18 @@ const renderOption = (props, e) => (
 
 const fieldSx = {
   "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" },
+  // No browser focus ring on the inner text box — the field's own border shows focus.
+  "& .MuiAutocomplete-input, & .MuiAutocomplete-input:focus": { outline: "none", border: 0, boxShadow: "none" },
 };
 
+// The renewal forms open in windows stacked at the very top (zIndex
+// 2147483647 in dashboard.js); the name list must sit at that level too,
+// or it opens hidden behind the window. Being added to the page later,
+// it paints above the window at the same level.
+export const POPUP_ABOVE_MODALS = { popper: { style: { zIndex: 2147483647 } } };
+
 const common = {
+  slotProps: POPUP_ABOVE_MODALS,
   size: "small",
   autoHighlight: true, // Enter picks the highlighted (top) match
   openOnFocus: true,

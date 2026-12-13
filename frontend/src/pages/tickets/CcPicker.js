@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useState } from "react";
 import { Autocomplete, TextField } from "@mui/material";
 import { UserContext } from "../../context/UserContext";
+import { POPUP_ABOVE_MODALS } from "../../components/EmployeePicker";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -99,6 +100,7 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
       )}
       <Autocomplete
         size="small"
+        slotProps={POPUP_ABOVE_MODALS}
         autoHighlight
         openOnFocus
         clearOnBlur
@@ -124,7 +126,7 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
           <TextField
             {...params}
             placeholder={loadingEmployees ? "Loading employees..." : "Search a name or group to add to CC"}
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" } }}
+            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" }, "& .MuiAutocomplete-input, & .MuiAutocomplete-input:focus": { outline: "none", border: 0, boxShadow: "none" } }}
           />
         )}
       />

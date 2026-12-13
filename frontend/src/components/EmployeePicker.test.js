@@ -112,3 +112,16 @@ test("an existing renewal's CC list gets DA Automation added once, first", () =>
   expect(withFixedCc([{ email: "x@y.com" }, { email: "DA.Automation@briskolive.com" }]).map((c) => c.email))
     .toEqual(["da.automation@briskolive.com", "x@y.com"]);
 });
+
+test("the name list opens above the renewal form windows (zIndex 2147483647)", () => {
+  render(
+    <div style={{ position: "fixed", inset: 0, zIndex: 2147483647 }}>
+      <Single />
+    </div>
+  );
+  userEvent.click(screen.getByRole("combobox"));
+  const popper = document.querySelector(".MuiAutocomplete-popper");
+  expect(popper).not.toBeNull();
+  expect(popper.style.zIndex).toBe("2147483647");
+  expect(names().length).toBe(3);
+});
