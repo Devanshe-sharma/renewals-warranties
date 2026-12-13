@@ -133,6 +133,7 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
           plan_time: form.plan_time,
           cc: cc.map((c) => c.email),
           attachment_file_url: file ? file.url : "",
+          attachment_file_name: file ? file.name : "",
         }),
       });
 

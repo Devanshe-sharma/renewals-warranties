@@ -184,7 +184,7 @@ router.get("/:id", async (req, res) => {
 //
 router.post("/", async (req, res) => {
   try {
-    const { title, description, priority, attachment_link, attachment_file_url, plan_date, plan_time, cc } = req.body;
+    const { title, description, priority, attachment_link, attachment_file_url, attachment_file_name, plan_date, plan_time, cc } = req.body;
 
     if (!title?.trim() || !description?.trim()) {
       return res.status(400).json({ success: false, message: "Title and description are required" });
@@ -228,6 +228,7 @@ router.post("/", async (req, res) => {
       priority,
       attachment_link: attachment_link || "",
       attachment_file_url: attachment_file_url || "",
+      attachment_file_name: attachment_file_url ? String(attachment_file_name || "").trim().slice(0, 200) : "",
       plan_date: planAt,
       plan_time,
       short_notice: shortNotice,
@@ -258,9 +259,8 @@ router.post("/", async (req, res) => {
     }
 
     sendTicketMail(ticket, {
-      isNew: true,
+      kind: "new",
       actorEmail: req.user.email,
-      headline: `A new ticket has been raised by ${ticket.raised_by_name}.`,
       attachmentUrl: absoluteUrl(req, ticket.attachment_file_url),
     }).catch((err) => console.error("Ticket created mail failed:", err));
 
@@ -304,6 +304,19 @@ router.post("/:id/updates", async (req, res) => {
       return res.status(400).json({ success: false, message: "Add a remark or change the status" });
     }
 
+    // Closing needs "What was done", and "Reason for delay" when it's past the
+    // Action Needed By time — they go into the single Closed email.
+    const closing = DONE_STATUSES.includes(status);
+    const workDone = closing ? String(req.body.work_done || "").trim() : "";
+    const delayReason = closing ? String(req.body.delay_reason || "").trim() : "";
+    const closedAt = new Date();
+    if (closing && !workDone) {
+      return res.status(400).json({ success: false, message: "Please write what was done before closing the ticket" });
+    }
+    if (closing && ticket.plan_date && closedAt > ticket.plan_date && !delayReason) {
+      return res.status(400).json({ success: false, message: "This ticket is past its Action Needed By time. Please give the reason for the delay" });
+    }
+
     // The raiser is always "Requester", even if they're also an admin.
     const role = isRaiser(req, ticket) ? "Requester" : admin ? "Assignee" : "CC";
     const hr = await hrLookup(req.user.email);
@@ -311,7 +324,7 @@ router.post("/:id/updates", async (req, res) => {
     if (status) {
       const previous = ticket.status;
       ticket.status = status;
-      ticket.done_date = DONE_STATUSES.includes(status) ? (ticket.done_date || new Date()) : null;
+      ticket.done_date = closing ? (ticket.done_date || closedAt) : null;
       ticket.activity.push({
         author_id: req.user.id,
         author_name: req.user.name,
@@ -339,20 +352,21 @@ router.post("/:id/updates", async (req, res) => {
         author_role: role,
         status,
         remark,
+        work_done: workDone,
+        delay_reason: delayReason,
       });
     }
 
     await ticket.save();
 
-    const headline = status
-      ? `${req.user.name} changed the status to "${status}"${remark ? " and added a remark" : ""}.`
-      : remark
-        ? `${req.user.name} added a remark.`
-        : `${req.user.name} added ${newCc.join(", ")} to CC.`;
-
+    // One email per event: the entry just added (or, for a CC-only change,
+    // who was added) becomes its own Update / Closed email in the thread.
     sendTicketMail(ticket, {
+      kind: closing ? "closed" : "update",
       actorEmail: req.user.email,
-      headline,
+      update: status || remark ? ticket.updates[ticket.updates.length - 1] : null,
+      actor: { name: req.user.name, designation: hr?.designation || "" },
+      addedCc: newCc,
       attachmentUrl: absoluteUrl(req, ticket.attachment_file_url),
     }).catch((err) => console.error("Ticket update mail failed:", err));
 

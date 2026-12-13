@@ -27,6 +27,10 @@ const updateSchema = new mongoose.Schema(
     author_role: { type: String, enum: ['Assignee', 'Requester', 'CC'], required: true },
     status: { type: String, default: '' },
     remark: { type: String, default: '' },
+    // Only on the entry that closes the ticket: what was done (required to
+    // close) and, when closed after the Action Needed By time, why it was late.
+    work_done: { type: String, default: '' },
+    delay_reason: { type: String, default: '' },
   },
   { timestamps: { createdAt: 'created_at', updatedAt: false } }
 );
@@ -40,6 +44,8 @@ const TicketSchema = new mongoose.Schema(
 
     attachment_link: { type: String, default: '' },
     attachment_file_url: { type: String, default: '' },
+    // Original name of the uploaded file — the link text in ticket emails.
+    attachment_file_name: { type: String, default: '' },
 
     priority: {
       type: String,
@@ -59,6 +65,12 @@ const TicketSchema = new mongoose.Schema(
     // From the HR-Forms onboarding registry at raise time, for display
     // ("Adesh Kumar Gupta (Production Head)"). '' if HR-Forms had no match.
     raised_by_designation: { type: String, default: '' },
+
+    // Subject of this ticket's email thread, fixed when the ticket is raised
+    // so every later mail matches it (Gmail threads only on a matching
+    // subject). '' on tickets raised before Dec 2026's "[TKT-0126] …" format:
+    // those keep the old "Ticket TKT-0126: …" subject (see sendTicketMail.js).
+    mail_subject: { type: String, default: '' },
 
     // Extra addresses the raiser wants looped in on this ticket's emails.
     cc: { type: [String], default: [] },
@@ -116,6 +128,10 @@ TicketSchema.pre('save', async function (next) {
       if (!isNaN(num)) nextNum = num + 1;
     }
     this.ticket_id = `TKT-${String(nextNum).padStart(4, '0')}`;
+    // New tickets get the "[TKT-0126] title · raiser" thread subject.
+    if (this.isNew && !this.mail_subject) {
+      this.mail_subject = `[${this.ticket_id}] ${this.title} · ${this.raised_by_name}`;
+    }
     next();
   } catch (err) {
     next(err);

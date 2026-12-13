@@ -1,14 +1,29 @@
-// The ticket email, used for every mail on a ticket (raised, status changed,
-// remark added) so the whole thread shows the same up-to-date card each time.
-//
-// Layout (Dec 2026 redesign, for readability): a coloured status bar, what
-// just happened, the request itself (title + description), a short list of
-// details, then the updates — only once there are any. Empty fields are left
-// out instead of printing "—" / "No remarks yet": a new ticket is a request,
-// so it shows no response section at all.
+// Ticket emails — one per event, all in the ticket's single email thread
+// (Dec 2026 redesign, Brisk Olive brand, from the "TKT-0126 email trail"
+// mockup):
+//   new     — the request: who needs what, by when, details, attachment
+//   update  — one remark / status change, big, with the ticket + due time
+//   closed  — raised / due / closed tiles, What was done, Reason for delay
+// The thread itself is the history, so each email carries only its event.
+// The badge states the real gap to the Action Needed By time ("overdue by 13
+// minutes", "Closed 12 hours after due time"); the score stays on the
+// working-day rule (utils/ticketScore.js).
 //
 // Email-safe HTML: tables + inline styles only (Gmail / Outlook strip <style>).
-const { ticketScore, formatTurnaround } = require("../../ticketScore");
+const { ticketScore } = require("../../ticketScore");
+
+const C = {
+  text: "#1E1D16",
+  muted: "#6B6A5E",
+  border: "#D9D8CC",
+  soft: "#F5F4EE",
+  olive: "#5F7A12",
+  oliveText: "#4E6610",
+  oliveSoft: "#EEF3D5",
+  late: "#B5532A",
+  lateSoft: "#FBE9DF",
+};
+const FONT = "Roboto, Arial, Helvetica, sans-serif";
 
 const esc = (s) =>
   String(s ?? "")
@@ -19,159 +34,292 @@ const esc = (s) =>
 
 const multiline = (s) => esc(s).replace(/\r?\n/g, "<br/>");
 
-// "04 Dec 2026, 11:30 AM", always in IST (the server runs in UTC). The month
-// is built by hand — some ICU versions abbreviate September as "Sept" — and
-// so is the 12-hour clock: en-GB's hour12 writes noon / midnight as "0:19 PM".
+// IST parts of a moment. The 12-hour clock is built by hand: en-GB's hour12
+// writes noon / midnight as "0:19 pm".
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function fmtDateTime(d, withTime = true) {
-  if (!d) return "";
+function istParts(d) {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata", day: "2-digit", month: "numeric", year: "numeric",
+      timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "numeric",
       hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).formatToParts(new Date(d)).map((x) => [x.type, x.value])
   );
-  const date = `${p.day} ${MONTHS[Number(p.month) - 1]} ${p.year}`;
   const h24 = Number(p.hour) % 24;
-  const h12 = h24 % 12 || 12;
-  return withTime ? `${date}, ${h12}:${p.minute} ${h24 < 12 ? "AM" : "PM"}` : date;
+  return {
+    day: `${p.weekday} ${p.day} ${MONTHS[Number(p.month) - 1]}`, // "Fri 11 Dec"
+    weekday: p.weekday,
+    time: `${h24 % 12 || 12}:${p.minute} ${h24 < 12 ? "am" : "pm"}`, // "10:30 am"
+  };
+}
+// "Fri 11 Dec, 10:30 am" (or "Fri 11 Dec" for older date-only deadlines).
+const fmtWhen = (d, withTime = true) => {
+  if (!d) return "";
+  const p = istParts(d);
+  return withTime ? `${p.day}, ${p.time}` : p.day;
+};
+
+// "13 minutes" / "12 hours" / "3 days" — rounded, for badges.
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+function gap(ms) {
+  const min = Math.max(1, Math.round(Math.abs(ms) / 60000));
+  if (min < 60) return plural(min, "minute");
+  const hours = Math.round(min / 60);
+  if (hours < 48) return plural(hours, "hour");
+  return plural(Math.round(hours / 24), "day");
 }
 
-// Same pastel scheme as the Tickets page: bar = strong colour, pill = pastel.
-const STATE_STYLES = {
-  Open: { bar: "#2563EB", bg: "#DBEAFE", fg: "#1E40AF" },
-  "In Progress": { bar: "#D97706", bg: "#FEF3C7", fg: "#92400E" },
-  Overdue: { bar: "#DC2626", bg: "#FEE2E2", fg: "#991B1B" },
-  "Closed (In Time)": { bar: "#16A34A", bg: "#D1FAE5", fg: "#065F46" },
-  "Closed Late": { bar: "#EA580C", bg: "#FFEDD5", fg: "#9A3412" },
-  Closed: { bar: "#4B5563", bg: "#E5E7EB", fg: "#374151" },
-};
-const PRIORITY_STYLES = {
-  Critical: { bg: "#FEE2E2", fg: "#991B1B" },
-  Medium: { bg: "#DBEAFE", fg: "#1E40AF" },
-  Low: { bg: "#F3F4F6", fg: "#374151" },
-};
+const STATUS_TEXT = { Open: "Open", "In Progress": "In progress", Resolved: "Resolved", Closed: "Closed" };
 
-const pill = (text, { bg, fg }) =>
-  `<span style="display:inline-block; background:${bg}; color:${fg}; font-size:12px; font-weight:bold; padding:3px 10px; border-radius:12px; white-space:nowrap;">${esc(text)}</span>`;
+// Deadline with a real time (older tickets have a date only).
+const hasDueTime = (t) => !!(t.plan_date && t.plan_time);
 
-const who = (name, designation) =>
-  `${esc(name || "")}${designation ? ` <span style="color:#6B7280;">· ${esc(designation)}</span>` : ""}`;
+function pill(text, late) {
+  const [bg, fg] = late ? [C.late, "#FFFFFF"] : [C.soft, C.text];
+  return `<span style="display:inline-block; background:${bg}; color:${fg}; padding:3px 10px; border-radius:4px; font-size:13px; font-weight:500; white-space:nowrap;">${esc(text)}</span>`;
+}
 
-// One "label | value" line in the details list; skipped when there's no value.
-const detail = (label, value) =>
+// Badge for an open ticket: "In progress · due in 3 hours" / "… overdue by 13 minutes".
+function openBadge(ticket, now) {
+  const status = STATUS_TEXT[ticket.status] || ticket.status || "Open";
+  if (!hasDueTime(ticket)) {
+    const { label } = ticketScore(ticket, now);
+    return { text: label === "Overdue" ? `${status} · overdue` : status, late: label === "Overdue" };
+  }
+  const ms = new Date(ticket.plan_date) - now;
+  return ms >= 0
+    ? { text: `${status} · due in ${gap(ms)}`, late: false }
+    : { text: `${status} · overdue by ${gap(ms)}`, late: true };
+}
+
+// Badge for a closed ticket: "Closed 12 hours after due time" / "Closed on time".
+function closedBadge(ticket) {
+  const doneAt = ticket.done_date ? new Date(ticket.done_date) : new Date();
+  if (hasDueTime(ticket)) {
+    const ms = doneAt - new Date(ticket.plan_date);
+    return ms > 0
+      ? { text: `Closed ${gap(ms)} after due time`, late: true }
+      : { text: "Closed on time", late: false };
+  }
+  const { label, score } = ticketScore(ticket);
+  if (label === "Closed Late") return { text: `Closed ${plural(-score, "working day")} late`, late: true };
+  return { text: label === "Closed (In Time)" ? "Closed on time" : "Closed", late: false };
+}
+
+const who = (name, designation) => esc(designation ? `${name}, ${designation}` : name || "");
+
+// "label | value" rows; rows without a value are left out.
+function rows(list, labelWidth = 110) {
+  const body = list
+    .filter(([, v]) => v)
+    .map(([label, value]) => `
+      <tr>
+        <td width="${labelWidth}" style="width:${labelWidth}px; padding:5px 12px 5px 0; font-size:14px; color:${C.muted}; vertical-align:top;">${label}</td>
+        <td style="padding:5px 0; font-size:14px; color:${C.text}; vertical-align:top;">${value}</td>
+      </tr>`)
+    .join("");
+  return body ? `<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">${body}</table>` : "";
+}
+
+const section = (html, top = 18) => (html ? `<tr><td style="padding:${top}px 0 0;">${html}</td></tr>` : "");
+const ruled = (html) => (html ? `<div style="border-top:1px solid ${C.border}; padding-top:14px;">${html}</div>` : "");
+
+function button(url, outline) {
+  if (!url) return "";
+  const style = outline
+    ? `border:1px solid ${C.olive}; color:${C.oliveText}; background:#FFFFFF; padding:10px 20px;`
+    : `background:${C.olive}; color:#FFFFFF; padding:11px 20px;`;
+  return `<a href="${esc(url)}" target="_blank" style="display:inline-block; ${style} text-decoration:none; font-size:15px; font-weight:500; border-radius:6px;">Open ticket in portal</a>`;
+}
+
+const textBlock = (label, value) =>
   value
-    ? `<tr>
-        <td style="padding:6px 12px 6px 0; color:#6B7280; font-size:13px; width:140px; vertical-align:top; white-space:nowrap;">${label}</td>
-        <td style="padding:6px 0; font-size:14px; color:#111827; vertical-align:top;">${value}</td>
-      </tr>`
+    ? ruled(`<div style="font-size:13px; color:${C.muted}; margin-bottom:4px;">${label}</div><div style="font-size:15px; color:${C.text};">${multiline(value)}</div>`)
     : "";
 
-const ROLE_LABELS = { Assignee: "Admin", Requester: "Requester", CC: "CC" };
-
-function updatesSection(ticket) {
-  const entries = (ticket.updates || []).map((u) => ({
-    by: who(u.author_name, u.author_designation),
-    role: ROLE_LABELS[u.author_role] || "",
-    at: fmtDateTime(u.created_at),
-    status: u.status,
-    remark: u.remark,
-  }));
-  // Older tickets carry a single remark from before updates existed.
-  if (!entries.length && ticket.remarks) entries.push({ by: "Admin", role: "", at: "", status: "", remark: ticket.remarks });
-  if (!entries.length) return "";
-
-  const rows = entries
-    .map((e) => `
-      <tr><td style="padding:0 0 12px;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-          <tr><td style="border-left:3px solid #A78BFA; background:#F9FAFB; padding:10px 14px;">
-            <div style="font-size:13px; color:#374151;">
-              <b>${e.by}</b>${e.role ? ` <span style="color:#6B7280;">(${e.role})</span>` : ""}${e.at ? ` <span style="color:#9CA3AF;">· ${e.at}</span>` : ""}
-            </div>
-            ${e.status ? `<div style="margin-top:6px; font-size:13px;">Status changed to ${pill(e.status, STATE_STYLES[e.status] || STATE_STYLES.Closed)}</div>` : ""}
-            ${e.remark ? `<div style="margin-top:6px; font-size:14px; color:#111827;">${multiline(e.remark)}</div>` : ""}
-          </td></tr>
-        </table>
-      </td></tr>`)
-    .join("");
-
-  return `
-    <tr><td style="padding:8px 28px 4px; font-size:13px; font-weight:bold; color:#6B7280; text-transform:uppercase; letter-spacing:0.5px;">Updates</td></tr>
-    <tr><td style="padding:4px 28px 8px;"><table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">${rows}</table></td></tr>`;
+function tile(label, when, late) {
+  const p = istParts(when);
+  const [bg, labelColor, sub] = late ? [C.lateSoft, C.text, C.text] : [C.soft, C.muted, C.muted];
+  return `<td width="32%" style="background:${bg}; border-radius:6px; padding:10px 14px; vertical-align:top;">
+      <div style="font-size:12px; color:${labelColor};">${esc(label)}</div>
+      <div style="font-size:15px; font-weight:500; color:${C.text};">${p.day}</div>
+      <div style="font-size:13px; color:${sub};">${p.time}</div>
+    </td>`;
 }
 
-function scoreValue(label, score) {
-  if (score === null) return "";
-  const st = STATE_STYLES[label] || STATE_STYLES.Closed;
-  if (score === 0) return `<b style="color:${st.fg};">0</b> <span style="color:#6B7280;">(done in time)</span>`;
-  const days = -score;
-  return `<b style="color:${st.fg};">${score}</b> <span style="color:#6B7280;">(${days} working day${days === 1 ? "" : "s"} late)</span>`;
+// First few words of a remark, for the history line: "Vehicle UP14MT5548 is assigned…".
+function gist(text, words = 5) {
+  const firstSentence = String(text || "").trim().split(/(?<=[.!?])\s+|\r?\n/)[0];
+  const w = firstSentence.split(/\s+/).filter(Boolean);
+  if (!w.length) return "update";
+  const short = w.slice(0, words).join(" ").replace(/[.,;:]+$/, "");
+  return w.length > words ? `${short}…` : short;
 }
 
-module.exports = (ticket, headline, attachmentUrl) => {
-  const { label, score } = ticketScore(ticket);
-  // Pill shows the scored state (Overdue / Closed Late / …) when there is
-  // one, otherwise the plain status (Open / In Progress / Closed).
-  const state = STATE_STYLES[label] ? label : ticket.status || "Open";
-  const st = STATE_STYLES[state] || STATE_STYLES.Open;
-  const attachment = ticket.attachment_link || attachmentUrl;
-  const done = ticket.done_date;
+// "Fri 7:26 am in progress · Fri 10:43 am Vehicle UP14MT5548 is assigned… · Fri 10:19 pm closed"
+function historyLine(ticket) {
+  const items = (ticket.updates || []).map((u) => {
+    const p = istParts(u.created_at);
+    const what = u.status ? (STATUS_TEXT[u.status] || u.status).toLowerCase() : gist(u.remark);
+    return `${p.weekday} ${p.time} ${what}`;
+  });
+  return items.length ? `History: ${esc(items.slice(-8).join(" · "))} · ` : "";
+}
 
-  return `
+function layout({ ticket, preheader, badge, content, portalUrl, outline, footer }) {
+  // Invisible filler so the inbox preview shows only the preheader.
+  const filler = "&#847;&zwnj;&nbsp;".repeat(60);
+  // Roboto loads where the mail client allows web fonts (Apple Mail, iOS);
+  // elsewhere the font stack falls back to Arial.
+  return `<!doctype html>
   <html>
-  <body style="margin:0; padding:0; background:#F3F4F6; font-family:Arial, Helvetica, sans-serif; color:#111827; line-height:1.5;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="background:#F3F4F6; border-collapse:collapse;">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
+  </head>
+  <body style="margin:0; padding:0; background:#FFFFFF; font-family:${FONT}; color:${C.text}; font-size:15px; line-height:1.55;">
+    <div style="display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#FFFFFF;">${esc(preheader)}${filler}</div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; background:#FFFFFF;">
       <tr><td align="center" style="padding:24px 12px;">
-        <table width="640" cellpadding="0" cellspacing="0" style="max-width:640px; width:100%; background:#FFFFFF; border:1px solid #E5E7EB; border-radius:8px; border-collapse:separate; overflow:hidden;">
-
-          <!-- Status bar -->
-          <tr><td style="background:${st.bar}; padding:14px 28px; color:#FFFFFF;">
+        <table width="600" cellpadding="0" cellspacing="0" style="width:100%; max-width:600px; border:1px solid ${C.border}; border-radius:8px; border-collapse:separate;">
+          <tr><td style="padding:26px 30px;">
             <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-              <tr>
-                <td style="font-size:16px; font-weight:bold; color:#FFFFFF;">${esc(ticket.ticket_id)}</td>
-                <td align="right" style="font-size:14px; font-weight:bold; color:#FFFFFF;">${esc(state)}</td>
-              </tr>
+              <tr><td>
+                <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                  <tr>
+                    <td style="font-size:13px; color:${C.muted};">${esc(ticket.ticket_id)}${ticket.priority ? ` · <b style="color:${C.text};">${esc(ticket.priority)}</b>` : ""}</td>
+                    <td align="right">${pill(badge.text, badge.late)}</td>
+                  </tr>
+                </table>
+              </td></tr>
+              ${content}
+              ${section(button(portalUrl, outline))}
+              <tr><td style="padding:18px 0 0;">
+                <div style="border-top:1px solid ${C.border}; padding-top:12px; font-size:12px; color:${C.muted};">${footer} Brisk Olive Admin Team</div>
+              </td></tr>
             </table>
-          </td></tr>
-
-          <!-- What happened -->
-          <tr><td style="padding:20px 28px 0; font-size:14px; color:#374151;">${esc(headline)}</td></tr>
-
-          <!-- The request -->
-          <tr><td style="padding:16px 28px 0;">
-            <div style="font-size:18px; font-weight:bold; color:#111827;">${esc(ticket.title)}</div>
-            ${ticket.priority ? `<div style="margin-top:8px;">${pill(`${ticket.priority} priority`, PRIORITY_STYLES[ticket.priority] || PRIORITY_STYLES.Low)}</div>` : ""}
-          </td></tr>
-          ${ticket.description ? `
-          <tr><td style="padding:14px 28px 0;">
-            <div style="background:#F9FAFB; border:1px solid #E5E7EB; border-radius:6px; padding:12px 14px; font-size:14px; color:#1F2937;">${multiline(ticket.description)}</div>
-          </td></tr>` : ""}
-
-          <!-- Details -->
-          <tr><td style="padding:18px 28px 8px;">
-            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border-top:1px solid #E5E7EB; padding-top:8px;">
-              ${detail("Raised by", who(ticket.raised_by_name, ticket.raised_by_designation))}
-              ${detail("Assigned to", ticket.assigned_to_name ? who(ticket.assigned_to_name, ticket.assigned_to_designation) : "")}
-              ${detail("Raised on", fmtDateTime(ticket.createdAt))}
-              ${detail("Action needed by", ticket.plan_date ? `<b>${fmtDateTime(ticket.plan_date, !!ticket.plan_time)}</b>` : "")}
-              ${detail("Done on", done ? `${fmtDateTime(done)} <span style="color:#6B7280;">(${esc(formatTurnaround(ticket.createdAt, done))})</span>` : "")}
-              ${detail("Score", scoreValue(label, score))}
-              ${detail("Attachment", attachment ? `<a href="${esc(attachment)}" target="_blank" style="color:#2563EB;">View attachment</a>` : "")}
-              ${detail("CC", ticket.cc?.length ? `<span style="color:#374151;">${esc(ticket.cc.join(", "))}</span>` : "")}
-            </table>
-          </td></tr>
-
-          ${updatesSection(ticket)}
-
-          <!-- Footer -->
-          <tr><td style="padding:16px 28px 22px; border-top:1px solid #E5E7EB; font-size:12px; color:#6B7280;">
-            To add a remark or change the status, open the ticket in the portal — replies to this email are not recorded on the ticket.<br/><br/>
-            <span style="color:#374151;">Thanks &amp; Regards,<br/><b>Brisk Olive Admin Team</b></span>
           </td></tr>
         </table>
       </td></tr>
     </table>
   </body>
   </html>`;
+}
+
+const REPLY_NOTE = "Replies to this email aren't recorded. Add remarks in the portal. ·";
+
+function newTicket(ticket, { attachmentUrl, portalUrl, now }) {
+  const due = fmtWhen(ticket.plan_date, !!ticket.plan_time);
+  const badge = { text: "New ticket", late: false };
+  const relative = hasDueTime(ticket)
+    ? (new Date(ticket.plan_date) >= now ? `${gap(ticket.plan_date - now)} from now` : `overdue by ${gap(ticket.plan_date - now)}`)
+    : "";
+  const attachment = ticket.attachment_link || attachmentUrl;
+  // Uploaded file: its own name without the extension ("Outward request form").
+  const attachmentText = !ticket.attachment_link && ticket.attachment_file_name
+    ? ticket.attachment_file_name.replace(/\.[^.]{1,5}$/, "")
+    : "View attachment";
+
+  const content = [
+    section(`
+      <div style="font-size:22px; font-weight:700; line-height:1.3; color:${C.text};">${esc(ticket.title)}</div>
+      <div style="margin-top:6px; font-size:14px; color:${C.muted};">Raised by ${who(ticket.raised_by_name, ticket.raised_by_designation)}</div>`),
+    due
+      ? section(`
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate; background:${C.soft}; border-radius:6px;">
+        <tr>
+          <td style="padding:14px 18px;">
+            <div style="font-size:13px; color:${C.muted};">Action needed by</div>
+            <div style="font-size:20px; font-weight:700; color:${C.text};">${esc(due)}</div>
+          </td>
+          <td align="right" style="padding:14px 18px; font-size:14px; color:${C.muted};">${esc(relative)}</td>
+        </tr>
+      </table>`)
+      : "",
+    section(rows([
+      ["Assigned to", ticket.assigned_to_name ? who(ticket.assigned_to_name, ticket.assigned_to_designation) : ""],
+      ["Details", multiline(ticket.description)],
+      ["Attachment", attachment ? `<a href="${esc(attachment)}" target="_blank" style="color:${C.oliveText};">${esc(attachmentText)}</a>` : ""],
+    ])),
+  ].join("");
+
+  return layout({
+    ticket,
+    preheader: ["New", ticket.priority, due && `due ${due}`].filter(Boolean).join(" · "),
+    badge,
+    content,
+    portalUrl,
+    footer: REPLY_NOTE,
+  });
+}
+
+function updateEmail(ticket, { update, actor, addedCc, portalUrl, now }) {
+  const badge = openBadge(ticket, now);
+  const name = actor?.name || update?.author_name || "Someone";
+  const status = update?.status ? STATUS_TEXT[update.status] || update.status : "";
+  const remark = update?.remark || "";
+
+  // As in the mockup: the badge carries the new status, so a remark (with or
+  // without a status change) reads "… added an update".
+  const kicker = remark || !status ? `${name} added an update` : `${name} changed the status`;
+  const big = remark || (status ? `Status changed to ${status}.` : addedCc?.length ? `Added to CC: ${addedCc.join(", ")}` : "");
+  const overdue = badge.late;
+
+  const content = [
+    section(`
+      <div style="font-size:14px; color:${C.muted}; margin-bottom:6px;">${esc(kicker)}</div>
+      <div style="font-size:19px; font-weight:500; line-height:1.45; color:${C.text};">${multiline(big)}</div>`),
+    section(ruled(rows([
+      ["Ticket", esc(ticket.raised_by_name ? `${ticket.title} for ${ticket.raised_by_name}` : ticket.title)],
+      [overdue ? "Was due" : "Due", esc(fmtWhen(ticket.plan_date, !!ticket.plan_time))],
+      ["CC added", status || remark ? esc((addedCc || []).join(", ")) : ""],
+    ]))),
+  ].join("");
+
+  return layout({ ticket, preheader: badge.text, badge, content, portalUrl, footer: REPLY_NOTE });
+}
+
+function closedEmail(ticket, { update, actor, portalUrl }) {
+  const badge = closedBadge(ticket);
+  const { score } = ticketScore(ticket);
+  const closedAt = ticket.done_date || update?.created_at || new Date();
+  const closer = actor?.name ? who(actor.name, actor.designation) : who(update?.author_name, update?.author_designation);
+
+  const tiles = [
+    tile("Raised", ticket.createdAt, false),
+    ticket.plan_date ? tile("Due", ticket.plan_date, false) : "",
+    tile(score === null ? "Closed" : `Closed · score ${score}`, closedAt, badge.late),
+  ].filter(Boolean);
+
+  const content = [
+    section(`
+      <div style="font-size:22px; font-weight:700; line-height:1.3; color:${C.text};">${esc(ticket.title)}</div>
+      <div style="margin-top:6px; font-size:14px; color:${C.muted};">Closed by ${closer}</div>`),
+    section(`
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;">
+        <tr>${tiles.join(`<td width="8" style="width:8px; font-size:0;">&nbsp;</td>`)}</tr>
+      </table>`),
+    section(textBlock("What was done", update?.work_done)),
+    section(textBlock("Reason for delay", update?.delay_reason)),
+    section(textBlock("Remark", update?.remark)),
+  ].join("");
+
+  return layout({
+    ticket,
+    preheader: score === null ? badge.text : `${badge.text} · score ${score}`,
+    badge,
+    content,
+    portalUrl,
+    outline: true,
+    footer: historyLine(ticket),
+  });
+}
+
+// kind: "new" | "update" | "closed". update: the thread entry this email is
+// about. actor: { name, designation } of whoever acted. addedCc: addresses
+// added to CC in this event.
+module.exports = (ticket, { kind = "update", update = null, actor = null, addedCc = [], attachmentUrl = "", portalUrl = "", now = new Date() } = {}) => {
+  if (kind === "new") return newTicket(ticket, { attachmentUrl, portalUrl, now });
+  if (kind === "closed") return closedEmail(ticket, { update, actor, portalUrl });
+  return updateEmail(ticket, { update, actor, addedCc, portalUrl, now });
 };

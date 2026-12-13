@@ -13,11 +13,17 @@ const EXCLUDE_EMAIL = "software.developer@briskolive.com";
 // same "Re:" subject, which is what Gmail/Outlook use to thread messages.
 const threadId = (ticket) => `<ticket-${ticket._id}@briskolive.com>`;
 
-// isNew: the ticket was just raised. actorEmail: whoever triggered the mail;
-// the mail goes To the other side (raiser acts → admin, otherwise → raiser)
-// and everyone else in the chain is CC'd (admin, raiser, ticket CCs and
-// Management), so all of them stay in the same thread.
-module.exports = async (ticket, { isNew = false, actorEmail = "", headline, attachmentUrl = "" }) => {
+// The portal's Tickets page; ?ticket= opens that ticket.
+const APP_URL = () =>
+  (process.env.RMS_APP_URL || process.env.TRAVEL_APP_URL || "http://3.110.162.1:3004").replace(/\/$/, "");
+
+// kind: "new" | "update" | "closed" — see templates/ticketTemplate.js, which
+// also takes update / actor / addedCc. actorEmail: whoever triggered the
+// mail; the mail goes To the other side (raiser acts → admin, otherwise →
+// raiser) and everyone else in the chain is CC'd (admin, raiser, ticket CCs
+// and Management), so all of them stay in the same thread.
+module.exports = async (ticket, { kind = "update", actorEmail = "", ...event }) => {
+  const isNew = kind === "new";
   const lower = (e) => String(e || "").trim().toLowerCase();
   const raiser = lower(ticket.raised_by_email);
   const admins = MAIL.ADMIN.map(lower);
@@ -28,7 +34,10 @@ module.exports = async (ticket, { isNew = false, actorEmail = "", headline, atta
   const cc = [...new Set(everyone)].filter((e) => e && e !== EXCLUDE_EMAIL && !to.includes(e));
   to = to.filter((e) => e !== EXCLUDE_EMAIL);
 
-  const subject = `Ticket ${ticket.ticket_id}: ${ticket.title}`;
+  // The subject saved at raise time; tickets raised before it existed keep
+  // their original "Ticket TKT-0126: title" subject so their thread holds.
+  const subject = ticket.mail_subject || `Ticket ${ticket.ticket_id}: ${ticket.title}`;
+  const portalUrl = `${APP_URL()}/tickets?ticket=${ticket._id}`;
 
   // Loads the admin's off days so the card's score skips them.
   await getOffDays();
@@ -37,7 +46,7 @@ module.exports = async (ticket, { isNew = false, actorEmail = "", headline, atta
     to: to.join(","),
     cc,
     subject: isNew ? subject : `Re: ${subject}`,
-    html: ticketTemplate(ticket, headline, attachmentUrl),
+    html: ticketTemplate(ticket, { ...event, kind, portalUrl }),
     ...(isNew
       ? { messageId: threadId(ticket) }
       : { inReplyTo: threadId(ticket), references: [threadId(ticket)] }),

@@ -121,12 +121,16 @@ export default function TicketsPage({ mineOnly = false }) {
   const [raisedByF, setRaisedByF] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [selectedId, setSelectedId] = useState(null);
+  // ?ticket=<id> (the "Open ticket in portal" button in ticket emails) opens
+  // that ticket straight away.
+  const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location.search).get("ticket"));
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [closeTicketId, setCloseTicketId] = useState(null);
   const [closeRemarks, setCloseRemarks] = useState("");
+  const [closeWorkDone, setCloseWorkDone] = useState("");
+  const [closeDelayReason, setCloseDelayReason] = useState("");
   const [closeCc, setCloseCc] = useState([]);
   const [closing, setClosing] = useState(false);
 
@@ -211,6 +215,9 @@ export default function TicketsPage({ mineOnly = false }) {
 
   const selectedTicket = tickets.find((t) => t._id === selectedId) || null;
   const closeTicket = tickets.find((t) => t._id === closeTicketId) || null;
+  // Closing after the Action Needed By time needs a reason (the backend checks too).
+  const closeLate = !!closeTicket?.plan_date && new Date() > new Date(closeTicket.plan_date);
+  const canClose = !!closeWorkDone.trim() && (!closeLate || !!closeDelayReason.trim());
 
   useEffect(() => {
     setUpdateStatus("");
@@ -221,6 +228,8 @@ export default function TicketsPage({ mineOnly = false }) {
   const openCloseConfirm = (ticket) => {
     setSelectedId(null);
     setCloseRemarks("");
+    setCloseWorkDone("");
+    setCloseDelayReason("");
     setCloseCc([]);
     setCloseTicketId(ticket._id);
   };
@@ -236,6 +245,8 @@ export default function TicketsPage({ mineOnly = false }) {
         body: JSON.stringify({
           status: "Closed",
           remark: closeRemarks.trim(),
+          work_done: closeWorkDone.trim(),
+          delay_reason: closeLate ? closeDelayReason.trim() : "",
           cc: closeCc.map((c) => c.email),
         }),
       });
@@ -428,6 +439,31 @@ export default function TicketsPage({ mineOnly = false }) {
             <h3 style={{ margin: "0 0 4px", overflowWrap: "anywhere" }}>Close ticket {closeTicket.ticket_id}?</h3>
             <p style={{ margin: "0 0 14px", color: "#6B7280", fontSize: 13 }}>{closeTicket.title}</p>
 
+            <label style={labelStyle}>What was done *</label>
+            <textarea
+              value={closeWorkDone}
+              onChange={(e) => setCloseWorkDone(e.target.value)}
+              rows={3}
+              placeholder="e.g. Vehicle UP14MT5548, a hydra and a forklift were provided..."
+              style={{ ...inputStyle, resize: "vertical", marginBottom: 12 }}
+            />
+
+            {closeLate && (
+              <>
+                <label style={labelStyle}>Reason for delay *</label>
+                <div style={{ fontSize: 12, color: "#9A3412", marginBottom: 6 }}>
+                  This ticket is past its Action Needed By time ({formatPlan(closeTicket)}).
+                </div>
+                <textarea
+                  value={closeDelayReason}
+                  onChange={(e) => setCloseDelayReason(e.target.value)}
+                  rows={2}
+                  placeholder="Why it took longer..."
+                  style={{ ...inputStyle, resize: "vertical", marginBottom: 12 }}
+                />
+              </>
+            )}
+
             <label style={labelStyle}>Remark (optional)</label>
             <textarea
               value={closeRemarks}
@@ -445,7 +481,7 @@ export default function TicketsPage({ mineOnly = false }) {
             />
 
             <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
-              <button style={saveBtn} onClick={handleConfirmClose} disabled={closing}>
+              <button style={saveBtn} onClick={handleConfirmClose} disabled={closing || !canClose}>
                 {closing ? "Closing..." : "Yes, close"}
               </button>
               <button style={cancelBtn} onClick={() => setCloseTicketId(null)} disabled={closing}>
@@ -537,6 +573,8 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
               <span style={activityTime}>{fmtDateTime(u.created_at)}</span>
             </div>
             {u.status && <div style={{ marginTop: 4 }}><b>Status → {u.status}</b></div>}
+            {u.work_done && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><b>What was done:</b> {u.work_done}</div>}
+            {u.delay_reason && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><b>Reason for delay:</b> {u.delay_reason}</div>}
             {u.remark && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{u.remark}</div>}
           </div>
         ))}
@@ -552,7 +590,8 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
         {isAdmin && (
           <select value={updateStatus} onChange={(e) => setUpdateStatus(e.target.value)} style={{ ...inputStyle, marginBottom: 8 }}>
             <option value="">Keep status ({ticket.status})</option>
-            {ASSIGNEE_STATUSES.filter((s) => s !== ticket.status).map((s) => (
+            {/* Closing goes through "Close this ticket", which asks what was done. */}
+            {ASSIGNEE_STATUSES.filter((s) => s !== ticket.status && s !== "Closed").map((s) => (
               <option key={s} value={s}>Change to: {s}</option>
             ))}
           </select>
