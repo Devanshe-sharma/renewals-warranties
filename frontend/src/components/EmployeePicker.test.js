@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { EmployeePicker, EmployeeMultiPicker, findEmployee } from "./EmployeePicker";
+import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC, withFixedCc } from "./EmployeePicker";
 
 const employees = [
   { _id: "BO-3", Emp_name: "Vipul Sharma", Designation: "Manager", Department: "Sales", "desig Email Id": "vipul@x.com" },
@@ -79,4 +79,36 @@ test("saved renewals with old ids are found by email or name", () => {
   expect(findEmployee(employees, { id: "old-mongo-id", email: "RANJEET@x.com" })._id).toBe("BO-2");
   expect(findEmployee(employees, { id: "old-mongo-id", name: "vipul sharma" })._id).toBe("BO-3");
   expect(findEmployee(employees, { id: "nope" })).toBeNull();
+});
+
+function FixedCc({ initial = [] }) {
+  const [cc, setCc] = useState(withFixedCc(initial));
+  return (
+    <>
+      <EmployeeMultiPicker employees={employees} value={cc} onChange={setCc} fixed={DEFAULT_CC} />
+      <div data-testid="cc">{cc.map((c) => c.email).join(",")}</div>
+    </>
+  );
+}
+
+test("CC To starts with DA Automation, which can't be removed", () => {
+  render(<FixedCc />);
+  const chips = () => [...document.querySelectorAll(".MuiChip-root")];
+  expect(chips().map((c) => c.textContent)).toEqual(["DA Automation"]);
+  expect(chips()[0].querySelector(".MuiChip-deleteIcon")).toBeNull();
+  // Add someone; only their chip can be removed, DA stays first.
+  const input = screen.getByRole("combobox");
+  userEvent.type(input, "ranj");
+  userEvent.type(input, "{enter}");
+  expect(screen.getByTestId("cc").textContent).toBe("da.automation@briskolive.com,ranjeet@x.com");
+  userEvent.click(chips()[1].querySelector(".MuiChip-deleteIcon"));
+  expect(screen.getByTestId("cc").textContent).toBe("da.automation@briskolive.com");
+  // Backspace in the empty search box doesn't remove DA either.
+  userEvent.type(input, "{backspace}");
+  expect(screen.getByTestId("cc").textContent).toBe("da.automation@briskolive.com");
+});
+
+test("an existing renewal's CC list gets DA Automation added once, first", () => {
+  expect(withFixedCc([{ email: "x@y.com" }, { email: "DA.Automation@briskolive.com" }]).map((c) => c.email))
+    .toEqual(["da.automation@briskolive.com", "x@y.com"]);
 });

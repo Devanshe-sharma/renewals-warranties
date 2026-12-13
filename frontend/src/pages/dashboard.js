@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import Navbar, { NavbarButton } from "../components/navbar";
 import NewForm from "./newform";
 import UpdateForm from "./updateform";
-import { EmployeePicker, EmployeeMultiPicker, findEmployee } from "../components/EmployeePicker";
+import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC, withFixedCc } from "../components/EmployeePicker";
 import {
   StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
   matchesSearch, inDateRange, uniqueValues,
@@ -669,7 +669,7 @@ function EditModal({ renewal, categories: categoriesProp, onClose, onSaved }) {
     designation:        renewal.designation        || "",
     email:              renewal.email              || "",
     reportingManager:   renewal.reportingManager   || "",
-    ccRecipients:       renewal.ccRecipients       || [],
+    ccRecipients:       withFixedCc(renewal.ccRecipients || []), // DA Automation always first
     userPerson:         renewal.userPerson         || "",
     userDepartment:     renewal.userDepartment     || "",
     // Reminders
@@ -1080,7 +1080,8 @@ useEffect(() => {
                   employees={employees}
                   value={form.ccRecipients}
                   onChange={list => setForm(f => ({ ...f, ccRecipients: list }))}
-                  placeholder="Search and add people to CC"
+                  fixed={DEFAULT_CC}
+                placeholder="Search and add people to CC"
                 />
                 {form.ccRecipients.length > 0 && (
                   <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4 }}>

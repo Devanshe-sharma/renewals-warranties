@@ -1,5 +1,5 @@
 import React from "react";
-import { Autocomplete, TextField } from "@mui/material";
+import { Autocomplete, Chip, TextField } from "@mui/material";
 
 // Searchable employee pickers for the renewal forms (new / update / edit).
 // Employees come from /api/employee (the HR-Forms directory) in the renewal
@@ -83,25 +83,57 @@ export function EmployeePicker({ employees, value, onChange, placeholder = "Sear
   );
 }
 
+// Always in the renewal "CC To" field: every renewal email CCs DA Automation
+// (backend MAIL.AUTOMATION), so it's shown first and can't be removed.
+export const DEFAULT_CC = [{ id: "da.automation", name: "DA Automation", email: "da.automation@briskolive.com" }];
+
+// value with the fixed people first, each email once.
+export function withFixedCc(value = [], fixed = DEFAULT_CC) {
+  const fixedEmails = fixed.map((c) => c.email.toLowerCase());
+  return [...fixed, ...value.filter((c) => !fixedEmails.includes(String(c.email || "").toLowerCase()))];
+}
+
 // Several people (CC). value: [{ id, name, email }]; onChange(sameShape[]).
-export function EmployeeMultiPicker({ employees, value, onChange, placeholder = "Search and add people" }) {
+// fixed: people always included, shown as chips without a remove button.
+export function EmployeeMultiPicker({ employees, value, onChange, fixed = [], placeholder = "Search and add people" }) {
   const key = (x) => emailOf(x) || String(x.id ?? x._id ?? "");
   const options = sortEmployees(employees);
+  const fixedKeys = fixed.map((c) => c.email.toLowerCase());
+  const isFixed = (e) => fixedKeys.includes(emailOf(e));
+  const all = withFixedCc(value, fixed);
   // Show saved recipients as list entries where we can, so they aren't offered twice.
-  const selected = value.map((c) => findEmployee(options, c) || { _id: c.id, Emp_name: c.name, "desig Email Id": c.email });
+  const selected = all.map((c) =>
+    (isFixed(c) ? null : findEmployee(options, c)) || { _id: c.id, Emp_name: c.name, "desig Email Id": c.email }
+  );
   return (
     <Autocomplete
       {...common}
       multiple
       disableCloseOnSelect
+      disableClearable={fixed.length > 0}
       options={options}
       value={selected}
       onChange={(_, list) =>
-        onChange(list.map((e) => ({ id: e._id, name: nameOf(e), email: emailOf(e) })))
+        onChange(withFixedCc(list.map((e) => ({ id: e._id, name: nameOf(e), email: emailOf(e) })), fixed))
+      }
+      renderValue={(items, getItemProps) =>
+        items.map((e, index) => {
+          const { key: k, onDelete, ...props } = getItemProps({ index });
+          return (
+            <Chip
+              key={k}
+              size="small"
+              label={nameOf(e)}
+              title={emailOf(e)}
+              {...props}
+              {...(isFixed(e) ? {} : { onDelete })}
+            />
+          );
+        })
       }
       isOptionEqualToValue={(a, b) => key(a) === key(b)}
       renderInput={(params) => (
-        <TextField {...params} placeholder={value.length ? "" : employees.length ? placeholder : "Loading employees..."} sx={fieldSx} />
+        <TextField {...params} placeholder={all.length ? "" : employees.length ? placeholder : "Loading employees..."} sx={fieldSx} />
       )}
     />
   );

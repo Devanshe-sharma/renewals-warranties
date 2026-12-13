@@ -15,6 +15,16 @@ function addMonths(date, n) {
 }
 
 // ── Helper: recompute reminder dates from a given end_date ──
+// The item's "CC To" list plus anyone added in this update's "CC To",
+// once per email — every later mail for the item goes to all of them.
+function mergeCc(existing = [], added = []) {
+  const seen = new Set();
+  return [...existing, ...(Array.isArray(added) ? added : [])]
+    .filter((c) => c && c.email)
+    .filter((c) => { const k = String(c.email).trim().toLowerCase(); return seen.has(k) ? false : (seen.add(k), true); })
+    .map(({ id = '', name = '', email }) => ({ id: String(id), name, email: String(email).trim() }));
+}
+
 function computeReminderDates(endDate, r1Days, r2Days, rFinalDays) {
   const sub = (days) => {
     const d = new Date(endDate);
@@ -190,6 +200,7 @@ router.post('/', async (req, res) => {
             end_date:     newExpiryDate,
             frequency:    b.frequency || linkedItem.frequency,
             is_closed:    false,
+            cc_recipients: mergeCc(linkedItem.cc_recipients, b.ccRecipients),
 
             // ── keep reminder config + recomputed dates in sync ──
             reminder1_days:      r1Days,
@@ -232,6 +243,7 @@ router.post('/', async (req, res) => {
           $set: {
             is_closed:    true,
             closed_at:    new Date(),
+            cc_recipients: mergeCc(linkedItem.cc_recipients, b.ccRecipients),
             vendor:       b.vendor             || linkedItem.vendor       || '',
             service_link: b.serviceLink        || linkedItem.service_link || '',
             username:     b.credentialUsername || linkedItem.username     || '',

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Navbar from "../components/navbar";
 import { SearchInput } from "../components/ListControls";
-import { EmployeePicker, EmployeeMultiPicker, findEmployee } from "../components/EmployeePicker";
+import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC } from "../components/EmployeePicker";
 
 const LIME = "#1976d2";
 
@@ -42,7 +42,7 @@ const BLANK = {
   selectedEmployeeId: "",
   empName: "", empId: "", department: "", designation: "",
   email: "", reportingManager: "",
-  ccRecipients: [],
+  ccRecipients: DEFAULT_CC, // DA Automation is on every renewal mail
   userPerson: "", userDepartment: "",
   // payment
   authority: "", renewal_amount: "", payment_mode: "",
@@ -522,7 +522,8 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                     employees={employees}
                     value={form.ccRecipients}
                     onChange={list => set("ccRecipients", list)}
-                    placeholder="Search and add people to CC"
+                    fixed={DEFAULT_CC}
+                placeholder="Search and add people to CC"
                   />
                   {form.ccRecipients.length > 0 && (
                     <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4 }}>{form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected</div>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import Navbar from "../components/navbar";
-import { EmployeePicker, EmployeeMultiPicker, findEmployee } from "../components/EmployeePicker";
+import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC } from "../components/EmployeePicker";
 
 const LIME = "#1976d2";
 const FREQ_MONTHS = { Monthly: 1, Quarterly: 3, "Half Yearly": 6, Annually: 12 };
@@ -23,7 +23,7 @@ const BLANK = {
   selectedEmployeeId: "",
   empName: "", empId: "", department: "", designation: "",
   email: "", reportingManager: "",
-  ccRecipients: [],
+  ccRecipients: DEFAULT_CC, // DA Automation is on every renewal mail
   startDate: "", frequency: "", frequencyCount: 1, customEndDate: "",
   reminder1Days: 30, reminder2Days: 10, reminderFinalDays: 1,
   userPerson: "", userDepartment: "",
@@ -374,6 +374,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
                 employees={employees}
                 value={form.ccRecipients}
                 onChange={list => set("ccRecipients", list)}
+                fixed={DEFAULT_CC}
                 placeholder="Search and add people to CC"
               />
               {form.ccRecipients.length > 0 && (
