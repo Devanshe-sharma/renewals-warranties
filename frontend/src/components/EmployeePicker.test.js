@@ -1,0 +1,82 @@
+import React, { useState } from "react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { EmployeePicker, EmployeeMultiPicker, findEmployee } from "./EmployeePicker";
+
+const employees = [
+  { _id: "BO-3", Emp_name: "Vipul Sharma", Designation: "Manager", Department: "Sales", "desig Email Id": "vipul@x.com" },
+  { _id: "BO-1", Emp_name: "adesh Kumar", Designation: "Production Head", Department: "Production", "desig Email Id": "adesh@x.com" },
+  { _id: "BO-2", Emp_name: "Ranjeet Singh", Designation: "Manager Admin", Department: "Admin", "desig Email Id": "ranjeet@x.com" },
+];
+
+function Single() {
+  const [emp, setEmp] = useState(null);
+  return (
+    <>
+      <EmployeePicker employees={employees} value={emp} onChange={setEmp} />
+      <div data-testid="picked">{emp?.Emp_name || ""}</div>
+    </>
+  );
+}
+
+function Multi() {
+  const [cc, setCc] = useState([]);
+  return (
+    <>
+      <EmployeeMultiPicker employees={employees} value={cc} onChange={setCc} />
+      <div data-testid="cc">{cc.map((c) => c.email).join(",")}</div>
+    </>
+  );
+}
+
+const names = () => screen.getAllByRole("option").map((o) => o.textContent);
+
+test("list is alphabetical, ignoring case", () => {
+  render(<Single />);
+  fireEvent.mouseDown(screen.getByRole("combobox"));
+  const order = ["adesh Kumar", "Ranjeet Singh", "Vipul Sharma"];
+  names().forEach((text, i) => expect(text.startsWith(order[i])).toBe(true));
+  expect(names().length).toBe(3);
+});
+
+test("search then click fills the field", () => {
+  render(<Single />);
+  const input = screen.getByRole("combobox");
+  userEvent.type(input, "ranj");
+  userEvent.click(screen.getByRole("option", { name: /Ranjeet Singh/ }));
+  expect(input.value).toBe("Ranjeet Singh");
+  expect(screen.getByTestId("picked").textContent).toBe("Ranjeet Singh");
+});
+
+test("search then Enter picks the top match and fills the field", () => {
+  render(<Single />);
+  const input = screen.getByRole("combobox");
+  userEvent.type(input, "vip");
+  userEvent.type(input, "{enter}");
+  expect(input.value).toBe("Vipul Sharma");
+  expect(screen.getByTestId("picked").textContent).toBe("Vipul Sharma");
+});
+
+test("search by designation works too", () => {
+  render(<Single />);
+  userEvent.type(screen.getByRole("combobox"), "production");
+  expect(names().length).toBe(1);
+});
+
+test("CC: search, click and Enter add people as chips", () => {
+  render(<Multi />);
+  const input = screen.getByRole("combobox");
+  userEvent.type(input, "ade");
+  userEvent.click(screen.getByRole("option", { name: /adesh Kumar/ }));
+  userEvent.type(input, "ranj");
+  userEvent.type(input, "{enter}");
+  expect(screen.getByTestId("cc").textContent).toBe("adesh@x.com,ranjeet@x.com");
+  const chips = document.querySelectorAll(".MuiChip-label");
+  expect([...chips].map((c) => c.textContent)).toEqual(["adesh Kumar", "Ranjeet Singh"]);
+});
+
+test("saved renewals with old ids are found by email or name", () => {
+  expect(findEmployee(employees, { id: "old-mongo-id", email: "RANJEET@x.com" })._id).toBe("BO-2");
+  expect(findEmployee(employees, { id: "old-mongo-id", name: "vipul sharma" })._id).toBe("BO-3");
+  expect(findEmployee(employees, { id: "nope" })).toBeNull();
+});

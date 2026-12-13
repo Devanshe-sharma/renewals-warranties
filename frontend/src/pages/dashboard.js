@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import Navbar, { NavbarButton } from "../components/navbar";
 import NewForm from "./newform";
 import UpdateForm from "./updateform";
+import { EmployeePicker, EmployeeMultiPicker, findEmployee } from "../components/EmployeePicker";
 import {
   StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
   matchesSearch, inDateRange, uniqueValues,
@@ -641,8 +642,6 @@ function EditModal({ renewal, categories: categoriesProp, onClose, onSaved }) {
   const [errors,       setErrors]       = useState({});
   const [words,        setWords]        = useState(0);
   const [showPassword, setShowPassword] = useState(false);
-  const [ccSearch,     setCcSearch]     = useState("");
-  const [ccOpen,       setCcOpen]       = useState(false);
  
   const [form, setForm] = useState({
     // Item
@@ -692,7 +691,8 @@ function EditModal({ renewal, categories: categoriesProp, onClose, onSaved }) {
   useEffect(() => {
   fetch(`${API}/api/employee`)
     .then(r => r.json())
-    .then(setEmployees)
+    // HR-Forms directory, alphabetical (see backend/routes/employeeRoutes.js).
+    .then(data => setEmployees(Array.isArray(data) ? data : []))
     .catch(console.error);
 
   // fetch categories independently
@@ -721,14 +721,6 @@ useEffect(() => {
   }
 }, [form.frequency]); // eslint-disable-line
  
-  // ── close CC dropdown on outside click ──────────────────────────────────
-  useEffect(() => {
-    if (!ccOpen) return;
-    const handler = (e) => { if (!e.target.closest("[data-cc-dropdown]")) setCcOpen(false); };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [ccOpen]);
- 
   // ── derived: category → subcategories ───────────────────────────────────
   const selectedCategory = categories.find(c => c.name === form.category);
   const subcats = selectedCategory?.subcategories || [];
@@ -746,32 +738,30 @@ useEffect(() => {
   const rDate = (days) => endDate ? fmtISO(addDays(new Date(endDate), -days)) : "";
  
   // ── employee select handlers ─────────────────────────────────────────────
-  const handleRenewerSelect = (id) => {
-    const emp = employees.find(e => e._id === id);
+  const handleRenewerSelect = (emp) => {
     if (!emp) {
       setForm(f => ({ ...f, selectedRenewerId: "", renewerName: "", renewerDepartment: "", renewerEmail: "" }));
       return;
     }
     setForm(f => ({
       ...f,
-      selectedRenewerId:  id,
+      selectedRenewerId:  emp._id,
       renewerName:        emp.Emp_name                                     || "",
       renewerDepartment:  emp.Department                                    || "",
       renewerEmail:       emp["desig Email Id"] || emp["Dept Group Email"]  || "",
     }));
   };
  
-  const handleEmployeeSelect = (id) => {
-    const emp = employees.find(e => e._id === id);
+  const handleEmployeeSelect = (emp) => {
     if (!emp) {
       setForm(f => ({ ...f, selectedEmployeeId: "", empName: "", empId: "", department: "", designation: "", email: "", reportingManager: "" }));
       return;
     }
     setForm(f => ({
       ...f,
-      selectedEmployeeId: id,
+      selectedEmployeeId: emp._id,
       empName:            emp.Emp_name            || "",
-      empId:              String(emp.Emp_id)       || "",
+      empId:              String(emp.Emp_id ?? ""),
       department:         emp.Department           || "",
       designation:        emp.Designation          || "",
       email:              emp["desig Email Id"]    || "",
@@ -779,26 +769,10 @@ useEffect(() => {
     }));
   };
  
-  // ── CC helpers ───────────────────────────────────────────────────────────
-  const toggleCC = (emp) => {
-    setForm(f => {
-      const exists = f.ccRecipients.find(c => c.id === emp._id);
-      return {
-        ...f,
-        ccRecipients: exists
-          ? f.ccRecipients.filter(c => c.id !== emp._id)
-          : [...f.ccRecipients, { id: emp._id, name: emp.Emp_name, email: emp["desig Email Id"] || "" }],
-      };
-    });
-  };
- 
-  const ccFiltered = employees
-    .filter(em =>
-      (em.Emp_name    || "").toLowerCase().includes(ccSearch.toLowerCase()) ||
-      (em.Designation || "").toLowerCase().includes(ccSearch.toLowerCase())
-    )
-    .slice()
-    .sort((a, b) => (a.Emp_name || "").localeCompare(b.Emp_name || ""));
+  // ── the saved people, found in the (alphabetical) HR-Forms list ─────────
+  const selectedRenewer  = findEmployee(employees, { id: form.selectedRenewerId,  email: form.renewerEmail, name: form.renewerName });
+  const selectedEmployee = findEmployee(employees, { id: form.selectedEmployeeId, email: form.email,        name: form.empName });
+  const selectedUser     = findEmployee(employees, { name: form.userPerson });
  
   // ── validation ───────────────────────────────────────────────────────────
   const validate = () => {
@@ -1049,24 +1023,12 @@ useEffect(() => {
           ══════════════════════════════════════════════════════════════ */}
           <ESection title="👤 Renewer Details">
             <EField label="Select Renewer">
-              <select
-                value={form.selectedRenewerId}
-                onChange={e => handleRenewerSelect(e.target.value)}
-                style={sel("")}
-              >
-                <option value="">Select renewer</option>
-                {employees
-                  .slice()
-                  .sort((a, b) =>
-                    (a.Designation || "").localeCompare(b.Designation || "") ||
-                    (a.Emp_name    || "").localeCompare(b.Emp_name    || "")
-                  )
-                  .map(em => (
-                    <option key={em._id} value={em._id}>
-                      {em.Designation ? `${em.Designation} — ` : ""}{em.Emp_name}
-                    </option>
-                  ))}
-              </select>
+              <EmployeePicker
+                employees={employees}
+                value={selectedRenewer}
+                onChange={handleRenewerSelect}
+                placeholder="Search renewer"
+              />
             </EField>
             <div className="rw-grid-3" style={{ marginTop: 14 }}>
               <EField label="Renewer Name">
@@ -1086,24 +1048,12 @@ useEffect(() => {
           ══════════════════════════════════════════════════════════════ */}
           <ESection title="👤 User Details">
             <EField label="Employee">
-              <select
-                value={form.selectedEmployeeId}
-                onChange={e => handleEmployeeSelect(e.target.value)}
-                style={sel("")}
-              >
-                <option value="">Select employee</option>
-                {employees
-                  .slice()
-                  .sort((a, b) =>
-                    (a.Designation || "").localeCompare(b.Designation || "") ||
-                    (a.Emp_name    || "").localeCompare(b.Emp_name    || "")
-                  )
-                  .map(em => (
-                    <option key={em._id} value={em._id}>
-                      {em.Designation ? `${em.Designation} — ` : ""}{em.Emp_name}
-                    </option>
-                  ))}
-              </select>
+              <EmployeePicker
+                employees={employees}
+                value={selectedEmployee}
+                onChange={handleEmployeeSelect}
+                placeholder="Search employee"
+              />
             </EField>
             <div className="rw-grid-2" style={{ marginTop: 14 }}>
               <EField label="Employee ID">
@@ -1126,101 +1076,12 @@ useEffect(() => {
             {/* CC multi-select */}
             <div style={{ marginTop: 14 }}>
               <EField label="CC To (send mail)">
-                <div style={{ position: "relative" }} data-cc-dropdown>
-                  <div
-                    onClick={() => setCcOpen(o => !o)}
-                    style={{ ...inp(""), cursor: "pointer", minHeight: 42, height: "auto",
-                             display: "flex", flexWrap: "wrap", gap: 8,
-                             alignItems: "flex-start", padding: "8px 12px", overflow: "visible" }}
-                  >
-                    {form.ccRecipients.length === 0 && (
-                      <span style={{ color: "#9CA3AF" }}>Select people to CC…</span>
-                    )}
-                    {form.ccRecipients.map(c => (
-                      <span
-                        key={c.id}
-                        style={{ background: "#DBEAFE", color: "#1e40af", padding: "4px 10px",
-                                 borderRadius: 12, fontSize: 12, fontWeight: 600, display: "flex",
-                                 alignItems: "center", gap: 6, whiteSpace: "normal",
-                                 wordBreak: "break-word", lineHeight: 1.4 }}
-                      >
-                        {c.name}
-                        <span
-                          onClick={e => {
-                            e.stopPropagation();
-                            toggleCC({ _id: c.id, Emp_name: c.name, "desig Email Id": c.email });
-                          }}
-                          style={{ cursor: "pointer", fontWeight: 700 }}
-                        >×</span>
-                      </span>
-                    ))}
-                  </div>
- 
-                  {ccOpen && (
-                    <div style={{ position: "absolute", top: "100%", left: 0, right: 0,
-                                  background: "#fff", border: "1.5px solid #E5E7EB",
-                                  borderRadius: 8, zIndex: 1000,
-                                  boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
-                                  maxHeight: 240, overflowY: "auto" }}>
-                      <div style={{ padding: "8px 10px", borderBottom: "1px solid #F3F4F6" }}>
-                        <input
-                          autoFocus
-                          value={ccSearch}
-                          onChange={e => setCcSearch(e.target.value)}
-                          placeholder="Search by name or designation…"
-                          style={{ ...inp(""), fontSize: 13 }}
-                          onClick={e => e.stopPropagation()}
-                        />
-                      </div>
-                      {ccFiltered.length === 0 && (
-                        <div style={{ padding: "12px 14px", color: "#9CA3AF", fontSize: 13 }}>
-                          No results
-                        </div>
-                      )}
-                      {ccFiltered.map(em => {
-                        const selected = form.ccRecipients.find(c => c.id === em._id);
-                        return (
-                          <div
-                            key={em._id}
-                            onClick={() => toggleCC(em)}
-                            style={{ padding: "10px 14px", cursor: "pointer", display: "flex",
-                                     alignItems: "center", gap: 10,
-                                     background: selected ? "#EFF6FF" : "transparent" }}
-                            onMouseEnter={e => e.currentTarget.style.background = selected ? "#DBEAFE" : "#F9FAFB"}
-                            onMouseLeave={e => e.currentTarget.style.background = selected ? "#EFF6FF" : "transparent"}
-                          >
-                            <div style={{ width: 18, height: 18, borderRadius: 4,
-                                          border: `2px solid ${selected ? LIME : "#D1D5DB"}`,
-                                          background: selected ? LIME : "#fff", display: "flex",
-                                          alignItems: "center", justifyContent: "center",
-                                          flexShrink: 0 }}>
-                              {selected && (
-                                <span style={{ color: "#fff", fontSize: 11, fontWeight: 700 }}>✓</span>
-                              )}
-                            </div>
-                            <div>
-                              <div style={{ fontSize: 13, fontWeight: 600, color: "#111" }}>
-                                {em.Emp_name}
-                              </div>
-                              <div style={{ fontSize: 11, color: "#9CA3AF" }}>
-                                {em.Designation || ""}
-                                {em["desig Email Id"] ? ` · ${em["desig Email Id"]}` : ""}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <div style={{ padding: "8px 14px", borderTop: "1px solid #F3F4F6",
-                                    display: "flex", justifyContent: "flex-end" }}>
-                        <button
-                          onClick={() => setCcOpen(false)}
-                          style={{ fontSize: 12, color: LIME, background: "none",
-                                   border: "none", cursor: "pointer", fontWeight: 600 }}
-                        >Done</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <EmployeeMultiPicker
+                  employees={employees}
+                  value={form.ccRecipients}
+                  onChange={list => setForm(f => ({ ...f, ccRecipients: list }))}
+                  placeholder="Search and add people to CC"
+                />
                 {form.ccRecipients.length > 0 && (
                   <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4 }}>
                     {form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected
@@ -1233,19 +1094,12 @@ useEffect(() => {
             {form.category === "Warranty" && (
               <div className="rw-grid-2" style={{ marginTop: 14 }}>
                 <EField label="Assigned User">
-                  <select
-                    value={form.userPerson}
-                    onChange={e => {
-                      const emp = employees.find(em => em.Emp_name === e.target.value);
-                      setForm(f => ({ ...f, userPerson: e.target.value, userDepartment: emp?.Department || "" }));
-                    }}
-                    style={sel("")}
-                  >
-                    <option value="">Choose user</option>
-                    {employees.map(em => (
-                      <option key={em._id} value={em.Emp_name}>{em.Emp_name}</option>
-                    ))}
-                  </select>
+                  <EmployeePicker
+                    employees={employees}
+                    value={selectedUser}
+                    onChange={emp => setForm(f => ({ ...f, userPerson: emp?.Emp_name || "", userDepartment: emp?.Department || "" }))}
+                    placeholder="Search user"
+                  />
                 </EField>
                 <EField label="User Department">
                   <input value={form.userDepartment} readOnly style={ro()} />

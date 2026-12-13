@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 const TravelRequest = require("../models/TravelRequest");
+const { getHrDirectory } = require("../utils/hrEmployees");
 const rules = require("../utils/travel/travelRules");
 const mails = require("../utils/mailer/services/travelMails");
 
@@ -33,28 +34,8 @@ function cached(loader) {
   };
 }
 
-// Current employees from HR-Forms's external employees API — only the
-// fields the travel form needs; personal email, mobile etc. stay in HR-Forms.
-const getTravelEmployees = cached(async () => {
-  const res = await fetch(process.env.HR_EMPLOYEES_URL, {
-    headers: { "x-api-key": process.env.HR_EMPLOYEES_API_KEY },
-  });
-  if (!res.ok) throw new Error(`HR-Forms responded with ${res.status}`);
-  const { data: records = [] } = await res.json();
-  return records
-    .filter((r) => r.is_current)
-    .map((r) => ({
-      name: String(r.full_name || "").trim(),
-      email: String(r.official_email || r.email || "").trim().toLowerCase(),
-      empId: String(r.employee_id || "").trim(),
-      dept: r.department || "",
-      designation: r.designation || "",
-      reportingHead: String(r.reporting_head || "").trim(),
-      location: r.location || "",
-    }))
-    .filter((e) => e.name && e.empId)
-    .sort((a, b) => a.name.localeCompare(b.name));
-});
+// Current employees, alphabetical — the shared HR-Forms directory (utils/hrEmployees.js).
+const getTravelEmployees = getHrDirectory;
 
 // Upcoming / active events from HR-Forms's Outing form. "Event created on"
 // is when the outing was proposed — the lateness score is measured from it.

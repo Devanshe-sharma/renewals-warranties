@@ -18,11 +18,11 @@ function mapHrRoleToLocal(hrRole) {
 }
 
 // Department isn't part of the login identity HR-Forms hands back — it
-// only lives in the separate onboarding registry (same one the ticket CC
-// picker reads). Looked up fresh at login rather than cached on the User
+// comes from the HR-Forms employee directory (utils/hrEmployees.js, the
+// same one every employee list reads). Looked up fresh at login rather than cached on the User
 // doc, same as role, so a department change in HR-Forms takes effect on
 // next login without a migration. Failing open to '' (not throwing) if
-// HR-Forms's onboarding endpoint is down — department-gated pages then
+// HR-Forms is down — department-gated pages then
 // just fall back to role-only access rather than blocking login entirely.
 async function lookupDepartment(email) {
   try {

@@ -1,10 +1,12 @@
 import React, { useContext, useEffect, useState } from "react";
+import { Autocomplete, TextField } from "@mui/material";
 import { UserContext } from "../../context/UserContext";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Shared "Keep in CC" control: an HR-Forms employee dropdown (with a
+// Shared "Keep in CC" control: a searchable HR-Forms employee list
+// (alphabetical; type, then click a name or press Enter to add it) (with a
 // manual-email fallback if that lookup fails) plus removable chips. Used by
 // both RaiseTicketForm (cc at creation) and TicketsPage's close-ticket
 // modal (cc added on closing).
@@ -49,10 +51,21 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
   const availableEmployees = employees.filter(notPicked);
   const availableGroups = groups.filter(notPicked);
 
-  const addCc = (email) => {
-    const emp = [...groups, ...employees].find((e) => e.email === email);
+  const addCc = (emp) => {
     if (!emp) return;
     onChange(value.some((c) => c.email === emp.email) ? value : [...value, emp]);
+  };
+  // Groups first, then employees A–Z (the server sends them sorted).
+  const options = [
+    ...availableGroups.map((g) => ({ ...g, kind: "Group emails" })),
+    ...availableEmployees.map((e) => ({ ...e, kind: "Employees" })),
+  ];
+  const filterOptions = (list, { inputValue }) => {
+    const q = inputValue.trim().toLowerCase();
+    if (!q) return list;
+    const hit = (o) => [o.name, o.email, o.designation].some((v) => String(v || "").toLowerCase().includes(q));
+    const starts = list.filter((o) => o.name.toLowerCase().startsWith(q));
+    return [...starts, ...list.filter((o) => !starts.includes(o) && hit(o))];
   };
 
   const removeCc = (email) => {
@@ -84,32 +97,37 @@ export default function CcPicker({ value, onChange, label = "Keep in CC (optiona
           ))}
         </div>
       )}
-      <select
-        value=""
-        onChange={(e) => addCc(e.target.value)}
-        disabled={loadingEmployees || availableEmployees.length + availableGroups.length === 0}
-        style={inputStyle}
-      >
-        <option value="" disabled>
-          {loadingEmployees ? "Loading employees..." : "+ Add someone or a group to CC"}
-        </option>
-        {availableGroups.length > 0 && (
-          <optgroup label="Group emails">
-            {availableGroups.map((g) => (
-              <option key={g.email} value={g.email}>{g.name} — {g.email}</option>
-            ))}
-          </optgroup>
+      <Autocomplete
+        size="small"
+        autoHighlight
+        openOnFocus
+        clearOnBlur
+        blurOnSelect
+        options={options}
+        groupBy={(o) => o.kind}
+        value={null}
+        onChange={(_, o) => addCc(o && { name: o.name, email: o.email, ...(o.group ? { group: true } : {}) })}
+        filterOptions={filterOptions}
+        getOptionLabel={(o) => o.name}
+        isOptionEqualToValue={(a, b) => a.email === b.email}
+        loading={loadingEmployees}
+        noOptionsText="No one found — type their email below"
+        renderOption={(props, o) => (
+          <li {...props} key={o.email}>
+            <div>
+              <div style={{ fontSize: 14 }}>{o.name}</div>
+              <div style={{ fontSize: 11, color: "#6B7280" }}>{[o.designation, o.email].filter(Boolean).join(" · ")}</div>
+            </div>
+          </li>
         )}
-        {availableEmployees.length > 0 && (
-          <optgroup label="Employees">
-            {availableEmployees.map((e) => (
-              <option key={e.email} value={e.email}>
-                {e.name}{e.designation ? ` — ${e.designation}` : ""}
-              </option>
-            ))}
-          </optgroup>
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            placeholder={loadingEmployees ? "Loading employees..." : "Search a name or group to add to CC"}
+            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" } }}
+          />
         )}
-      </select>
+      />
 
       {employeesError && (
         <span style={{ ...hintStyle, color: "#DC2626" }}>

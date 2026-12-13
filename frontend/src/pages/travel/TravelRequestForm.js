@@ -343,6 +343,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
   const employeePicker = (value, onPick, placeholder) => (
     <Autocomplete
       size="small"
+      autoHighlight
       options={employees}
       loading={loadingEmployees}
       value={value}
@@ -476,6 +477,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
               <Autocomplete
                 multiple
                 freeSolo
+                autoHighlight
                 size="small"
                 options={employees.map((e) => e.name).filter((n) => n !== form.employee)}
                 loading={loadingEmployees}
