@@ -10,6 +10,9 @@
 // today has no score yet, even if its planned time has passed.
 // Open tickets still within their planned day have no score (null), and so
 // do older tickets raised before a deadline was required.
+// Short-notice tickets (raised less than 24 working hours before Action
+// Needed By) get a grace instead: no Overdue / -1 until 36 working hours
+// after the ticket was raised; then -1, and -1 per further 24 working hours.
 // Mirrored in frontend/src/pages/tickets/ticketScore.js — keep in sync.
 const DONE_STATUSES = ["Resolved", "Closed"];
 
@@ -58,6 +61,19 @@ function workingHoursBetween(from, to, offDays = defaultOffDays) {
   return ms / 3600000;
 }
 
+const SHORT_NOTICE_GRACE_HOURS = 36;
+
+// Late "days" for a short-notice ticket at `at`: 0 within the 36-hour grace,
+// then 1 + one per further 24 working hours.
+function shortNoticeLate(ticket, at, offDays) {
+  if (!ticket.createdAt) return 0;
+  const hours = workingHoursBetween(ticket.createdAt, at, offDays);
+  return hours > SHORT_NOTICE_GRACE_HOURS ? Math.ceil((hours - SHORT_NOTICE_GRACE_HOURS) / 24) : 0;
+}
+
+const lateBy = (ticket, deadline, at, offDays) =>
+  ticket.short_notice ? shortNoticeLate(ticket, at, offDays) : daysLate(deadline, at, offDays);
+
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function ticketScore(ticket, now = new Date(), offDays = defaultOffDays) {
@@ -67,12 +83,12 @@ function ticketScore(ticket, now = new Date(), offDays = defaultOffDays) {
   if (isDone) {
     const doneAt = ticket.done_date ? new Date(ticket.done_date) : null;
     if (!deadline || !doneAt) return { label: "Closed", score: null };
-    const late = daysLate(deadline, doneAt, offDays);
+    const late = lateBy(ticket, deadline, doneAt, offDays);
     if (late <= 0) return { label: "Closed (In Time)", score: 0 };
     return { label: "Closed Late", score: -late };
   }
 
-  const late = deadline ? daysLate(deadline, now, offDays) : 0;
+  const late = deadline ? lateBy(ticket, deadline, now, offDays) : 0;
   if (late > 0) return { label: "Overdue", score: -late };
   return { label: ticket.status || "Open", score: null };
 }

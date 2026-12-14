@@ -93,6 +93,9 @@ export default function TravelManagementPage({ onNew }) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [pendingCounts, setPendingCounts] = useState({ approvals: 0, admin: 0 });
+  // Has anyone ever picked me as their approving manager? Only then do I
+  // get the "Pending My Approval" tab.
+  const [isApprover, setIsApprover] = useState(false);
   const [scores, setScores] = useState(null);
   const [action, setAction] = useState(null); // { kind: 'manager'|'admin', trip }
   const [detail, setDetail] = useState(null); // trip shown in the details popup
@@ -113,7 +116,10 @@ export default function TravelManagementPage({ onNew }) {
     }
     // Badge counts for the action tabs.
     const [a, b] = await Promise.all([travelApi(token, "/requests?tab=approvals"), travelApi(token, "/requests?tab=admin")]);
-    if (a.ok) setIsAdmin(a.data.isAdmin);
+    if (a.ok) {
+      setIsAdmin(a.data.isAdmin);
+      setIsApprover(a.data.data.length > 0);
+    }
     setPendingCounts({
       approvals: a.ok ? a.data.data.filter((t) => t.status === "Pending Manager Approval").length : 0,
       admin: b.ok ? b.data.data.filter((t) => t.status === "Pending Admin Booking").length : 0,
@@ -166,7 +172,17 @@ export default function TravelManagementPage({ onNew }) {
     // row; rejected/cancelled is still in the Status filter.
   ];
 
-  const visibleTabs = ["mine", "approvals", ...(isAdmin ? ["admin", "all"] : []), "scores"];
+  // Employees see only their own requests (plus approvals, if they're
+  // someone's approving manager). Admin and Management see everything.
+  const visibleTabs = isAdmin
+    ? ["mine", "approvals", "admin", "all", "scores"]
+    : ["mine", ...(isApprover ? ["approvals"] : [])];
+
+  // Someone without access landed on a hidden tab (old link) — back to theirs.
+  useEffect(() => {
+    if (!loading && !visibleTabs.includes(tab)) setTab("mine");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, isAdmin, isApprover, tab]);
 
   return (
     <div style={{ paddingTop: 56 }}>
@@ -292,7 +308,7 @@ export default function TravelManagementPage({ onNew }) {
                             <div>
                               <div style={{ whiteSpace: "nowrap" }}>Due {fmtDateTime(t.adminDueAt)}</div>
                               {t.adminActionAt && <div style={s.sub}>{t.status === "Booked" ? "Booked" : "Closed"} {fmtDateTime(t.adminActionAt)}</div>}
-                              {t.adminDelayDays > 0 && <div style={{ ...s.sub, color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · score {t.adminScore}</div>}
+                              {t.adminDelayDays > 0 && <div style={{ ...s.sub, color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · {t.shortNotice ? "short notice, not scored" : `score ${t.adminScore}`}</div>}
                               {t.adminEscalatedAt && <div style={{ ...s.sub, color: "#b91c1c" }}>Escalated</div>}
                               {t.bookingDetails && <div style={s.sub}>{t.bookingDetails}</div>}
                               {(t.bookingAttachments || []).map((a) => (
@@ -449,7 +465,7 @@ function DetailsModal({ t, action, onClose }) {
           <Section title="Admin booking">
             <F label="Due by">{fmtDateTime(t.adminDueAt)}</F>
             <F label="Action">{t.adminActionAt ? `${t.adminActionBy} · ${fmtDateTime(t.adminActionAt)}` : "Pending"}</F>
-            {t.adminDelayDays > 0 && <F label="Delay"><span style={{ color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · score {t.adminScore}</span></F>}
+            {t.adminDelayDays > 0 && <F label="Delay"><span style={{ color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · {t.shortNotice ? "short notice, not scored" : `score ${t.adminScore}`}</span></F>}
             <F label="Booking details" wide>{t.bookingDetails}</F>
             {(t.bookingAttachments || []).length > 0 && (
               <F label="Attachments" wide>
@@ -539,7 +555,7 @@ function ActionModal({ action, token, onClose, onDone }) {
         {kind === "admin" && t.adminDueAt && (
           <div style={{ marginTop: 10, fontSize: 13, background: t.adminDelayDays > 0 ? "#fef2f2" : "#f0fdf4", borderRadius: 8, padding: "8px 12px" }}>
             Booking due by <b>{fmtDateTime(t.adminDueAt)}</b>
-            {t.adminDelayDays > 0 && <> — <b>{t.adminDelayDays} day(s) late</b>, admin score {t.adminScore}</>}
+            {t.adminDelayDays > 0 && <> — <b>{t.adminDelayDays} day(s) late</b>, {t.shortNotice ? "short notice — admin not scored" : `admin score ${t.adminScore}`}</>}
           </div>
         )}
 

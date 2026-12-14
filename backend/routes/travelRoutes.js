@@ -5,6 +5,7 @@ const TravelRequest = require("../models/TravelRequest");
 const { getHrDirectory } = require("../utils/hrEmployees");
 const rules = require("../utils/travel/travelRules");
 const mails = require("../utils/mailer/services/travelMails");
+const { reportTravelEscalation } = require("../utils/hrTravelEscalation");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Who counts as "Admin" for travel: same people who handle tickets.
@@ -92,7 +93,7 @@ router.get("/requests", async (req, res) => {
     // Live admin delay for requests still waiting to be booked.
     const now = new Date();
     for (const t of data) {
-      if (t.status === "Pending Admin Booking") Object.assign(t, rules.adminDelay(t.adminDueAt, now));
+      if (t.status === "Pending Admin Booking") Object.assign(t, rules.adminDelay(t.adminDueAt, now, t.shortNotice));
     }
     res.json({ success: true, data, isAdmin: isTravelAdmin(req), me: myEmail(req) });
   } catch (err) {
@@ -171,12 +172,20 @@ router.post("/requests", async (req, res) => {
       eventDate: event?.date || null,
       eventCreatedAt: event?.createdAt || null,
       ...rules.employeeLateScore(event?.createdAt, now),
+      shortNotice: rules.isShortNotice(departure, now),
       status: "Pending Manager Approval",
       createdBy: myEmail(req),
       activity: [{ by_name: req.user.name, by_email: myEmail(req), action: "created", message: "Travel request submitted" }],
     });
 
     notify(mails.sendSubmittedToManager, doc.toObject());
+    // Less than a month's notice: escalated against whoever filled the form,
+    // on the HR-Forms dashboard only. The hourly cron retries on failure.
+    if (doc.shortNotice) {
+      reportTravelEscalation(doc, req.user.name).catch((err) =>
+        console.error(`HR escalation for ${doc.travel_id} failed:`, err.message)
+      );
+    }
     res.status(201).json({ success: true, data: doc });
   } catch (err) {
     fail(res, 500, err.message);
@@ -254,7 +263,7 @@ router.post("/requests/:id/admin-action", async (req, res) => {
     t.bookingCost = bookingCost;
     t.adminRemarks = remarks.trim();
     // The 2-day clock counts whichever way the admin closes it out.
-    Object.assign(t, rules.adminDelay(t.adminDueAt, now));
+    Object.assign(t, rules.adminDelay(t.adminDueAt, now, t.shortNotice));
     t.activity.push({ by_name: req.user.name, by_email: myEmail(req), action, message: [(bookingDetails || remarks).trim(), attachments.length ? `${attachments.length} attachment(s)` : ""].filter(Boolean).join(" · ") });
     await t.save();
 
@@ -266,8 +275,9 @@ router.post("/requests/:id/admin-action", async (req, res) => {
 });
 
 // Score totals: employees (late requests) and admins (late bookings).
-// Admin/Management see everyone; others see only their own line.
+// Admin/Management only.
 router.get("/scores", async (req, res) => {
+  if (!isTravelAdmin(req)) return fail(res, 403, "Admin only");
   try {
     const all = await TravelRequest.find({}).lean();
     const now = new Date();
@@ -281,7 +291,7 @@ router.get("/scores", async (req, res) => {
       employees[ek].score += t.employeeScore || 0;
 
       // Pending bookings past due count against the Admin mailbox until someone books them.
-      const delay = t.status === "Pending Admin Booking" ? rules.adminDelay(t.adminDueAt, now) : t;
+      const delay = t.status === "Pending Admin Booking" ? rules.adminDelay(t.adminDueAt, now, t.shortNotice) : t;
       if (t.adminDueAt && (t.adminActionAt || t.status === "Pending Admin Booking")) {
         const ak = t.adminActionByEmail || "admin@briskolive.com";
         admins[ak] = admins[ak] || { name: t.adminActionBy || "Admin", email: ak, handled: 0, late: 0, score: 0 };
@@ -291,13 +301,7 @@ router.get("/scores", async (req, res) => {
       }
     }
     const byScore = (o) => Object.values(o).sort((a, b) => a.score - b.score || a.name.localeCompare(b.name));
-    let emp = byScore(employees);
-    let adm = byScore(admins);
-    if (!isTravelAdmin(req)) {
-      emp = emp.filter((e) => e.email === myEmail(req));
-      adm = adm.filter((a) => a.email === myEmail(req));
-    }
-    res.json({ success: true, data: { employees: emp, admins: adm } });
+    res.json({ success: true, data: { employees: byScore(employees), admins: byScore(admins) } });
   } catch (err) {
     fail(res, 500, err.message);
   }

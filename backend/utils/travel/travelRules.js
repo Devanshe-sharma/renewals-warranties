@@ -53,12 +53,22 @@ function employeeLateScore(eventCreatedAt, requestedAt = new Date()) {
   return { eventLagDays: lag, employeeScore: lag > EVENT_GRACE_DAYS ? EVENT_GRACE_DAYS - lag : 0 };
 }
 
-// Full days (rounded up) past the due time; 0 if on time.
-function adminDelay(adminDueAt, at = new Date()) {
+// A request submitted less than this long before departure is escalated
+// against the employee in HR-Forms, and the Admin isn't scored on it.
+const SHORT_NOTICE_DAYS = 30;
+
+function isShortNotice(departure, submittedAt = new Date()) {
+  if (!departure) return false;
+  return new Date(departure) - new Date(submittedAt) < SHORT_NOTICE_DAYS * DAY;
+}
+
+// Full days (rounded up) past the due time; 0 if on time. On a short-notice
+// request the delay is still shown but the Admin's score stays 0.
+function adminDelay(adminDueAt, at = new Date(), shortNotice = false) {
   if (!adminDueAt) return { adminDelayDays: 0, adminScore: 0 };
   const late = at - new Date(adminDueAt);
   const days = late > 0 ? Math.ceil(late / DAY) : 0;
-  return { adminDelayDays: days, adminScore: days ? -days : 0 };
+  return { adminDelayDays: days, adminScore: days && !shortNotice ? -days : 0 };
 }
 
 function describeLag(days) {
@@ -76,6 +86,8 @@ module.exports = {
   MANAGER_REMINDER_HOURS,
   MANAGER_ESCALATE_HOURS,
   ADMIN_REMINDER_HOURS,
+  SHORT_NOTICE_DAYS,
+  isShortNotice,
   departureAt,
   noticeError,
   employeeLateScore,

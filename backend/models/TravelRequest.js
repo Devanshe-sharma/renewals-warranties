@@ -99,9 +99,17 @@ const TravelRequestSchema = new mongoose.Schema(
     // Employee: days between the event being created and this request, past a 2-day grace.
     eventLagDays: { type: Number, default: null },
     employeeScore: { type: Number, default: 0 },
-    // Admin: days booked past adminDueAt.
+    // Admin: days booked past adminDueAt. Always 0 on a short-notice request.
     adminDelayDays: { type: Number, default: 0 },
     adminScore: { type: Number, default: 0 },
+
+    // Submitted less than a month (30 days) before departure. Escalated
+    // against the employee on the HR-Forms Escalations dashboard (raised by
+    // the Admin); hrEscalatedAt stays null until HR-Forms accepts it, so the
+    // hourly cron can retry. The Admin isn't scored on these requests.
+    shortNotice: { type: Boolean, default: false },
+    hrEscalatedAt: { type: Date, default: null },
+    hrEscalationCase: { type: String, default: '' },
 
     // ── Escalation tracking (each sent once) ──
     managerReminderSentAt: { type: Date, default: null },
