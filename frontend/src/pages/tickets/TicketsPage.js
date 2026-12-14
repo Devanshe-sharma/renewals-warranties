@@ -13,16 +13,16 @@ import {
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 
 const PRIORITY_COLORS = {
-  Low: { bg: "#E5E7EB", color: "#374151" },
-  Medium: { bg: "#DBEAFE", color: "#1E40AF" },
-  Critical: { bg: "#FEE2E2", color: "#DC2626" },
+  Low: { background: "#E5E7EB", color: "#374151" },
+  Medium: { background: "#DBEAFE", color: "#1E40AF" },
+  Critical: { background: "#FEE2E2", color: "#DC2626" },
 };
 
 const STATUS_COLORS = {
-  Open: { bg: "#DBEAFE", color: "#1E40AF" },
-  "In Progress": { bg: "#FEF3C7", color: "#92400E" },
-  Resolved: { bg: "#D1FAE5", color: "#065F46" },
-  Closed: { bg: "#E5E7EB", color: "#374151" },
+  Open: { background: "#DBEAFE", color: "#1E40AF" },
+  "In Progress": { background: "#FEF3C7", color: "#92400E" },
+  Resolved: { background: "#D1FAE5", color: "#065F46" },
+  Closed: { background: "#E5E7EB", color: "#374151" },
 };
 
 const PENDING_STATUSES = ["Open", "In Progress"];
@@ -62,9 +62,9 @@ const formatPlan = (t) => {
 };
 
 const SCORE_COLORS = {
-  "Closed (In Time)": { bg: "#D1FAE5", color: "#065F46" },
-  "Closed Late": { bg: "#FFEDD5", color: "#9A3412" },
-  Overdue: { bg: "#FEE2E2", color: "#991B1B" },
+  "Closed (In Time)": { background: "#D1FAE5", color: "#065F46" },
+  "Closed Late": { background: "#FFEDD5", color: "#9A3412" },
+  Overdue: { background: "#FEE2E2", color: "#991B1B" },
 };
 
 // Pastel row tint per legend status (table only). Open tickets still within
@@ -505,7 +505,9 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
         <span style={ticketIdStyle}>{ticket.ticket_id}</span>
         <span style={{ ...badge, ...(PRIORITY_COLORS[ticket.priority] || {}) }}>{ticket.priority}</span>
         <span style={{ ...badge, ...(STATUS_COLORS[ticket.status] || {}) }}>{ticket.status}</span>
-        <ScoreBadge ticket={ticket} />
+        {/* Only when it adds something (Overdue / Closed (In Time) / Closed
+            Late + score) — otherwise it would just repeat the status. */}
+        {ticketScore(ticket).label !== ticket.status && <ScoreBadge ticket={ticket} />}
       </div>
       <h3 style={{ margin: "4px 0 12px", overflowWrap: "anywhere" }}>{ticket.title}</h3>
       <p style={{ margin: "0 0 12px", color: "#374151", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{ticket.description}</p>
