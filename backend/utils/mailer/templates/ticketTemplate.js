@@ -157,7 +157,7 @@ function gist(text, words = 5) {
 
 // "Fri 7:26 am in progress · Fri 10:43 am Vehicle UP14MT5548 is assigned… · Fri 10:19 pm closed"
 function historyLine(ticket) {
-  const items = (ticket.updates || []).map((u) => {
+  const items = (ticket.updates || []).filter((u) => u.created_at && !Number.isNaN(new Date(u.created_at).getTime())).map((u) => {
     const p = istParts(u.created_at);
     const what = u.status ? (STATUS_TEXT[u.status] || u.status).toLowerCase() : gist(u.remark);
     return `${p.weekday} ${p.time} ${what}`;
@@ -165,7 +165,24 @@ function historyLine(ticket) {
   return items.length ? `History: ${esc(items.slice(-8).join(" · "))} · ` : "";
 }
 
-function layout({ ticket, preheader, badge, content, portalUrl, outline, footer }) {
+// The line above the card: "1 · New ticket · New · Critical · due …" on the
+// left (this mail's number in the thread, what it is, its summary) and when
+// it was sent on the right — as in the TKT-0126 mockup.
+function topLine(top, preheader) {
+  if (!top) return "";
+  const when = fmtWhen(top.at || new Date());
+  return `
+      <tr><td align="center" style="padding:24px 12px 0;">
+        <table width="600" cellpadding="0" cellspacing="0" style="width:100%; max-width:600px; border-collapse:collapse;">
+          <tr>
+            <td style="font-size:13px; color:${C.muted}; padding:0 0 10px;"><b style="color:${C.text};">${top.seq ? `${top.seq} · ` : ""}${esc(top.label)}</b> · ${esc(preheader)}</td>
+            <td align="right" style="font-size:13px; color:${C.muted}; padding:0 0 10px 12px; white-space:nowrap; vertical-align:top;">${esc(when)}</td>
+          </tr>
+        </table>
+      </td></tr>`;
+}
+
+function layout({ ticket, preheader, badge, content, portalUrl, outline, footer, top }) {
   // Invisible filler so the inbox preview shows only the preheader.
   const filler = "&#847;&zwnj;&nbsp;".repeat(60);
   // Roboto loads where the mail client allows web fonts (Apple Mail, iOS);
@@ -180,7 +197,8 @@ function layout({ ticket, preheader, badge, content, portalUrl, outline, footer 
   <body style="margin:0; padding:0; background:#FFFFFF; font-family:${FONT}; color:${C.text}; font-size:15px; line-height:1.55;">
     <div style="display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#FFFFFF;">${esc(preheader)}${filler}</div>
     <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; background:#FFFFFF;">
-      <tr><td align="center" style="padding:24px 12px;">
+      ${topLine(top, preheader)}
+      <tr><td align="center" style="padding:${top ? "0" : "24px"} 12px 24px;">
         <table width="600" cellpadding="0" cellspacing="0" style="width:100%; max-width:600px; border:1px solid ${C.border}; border-radius:8px; border-collapse:separate;">
           <tr><td style="padding:26px 30px;">
             <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
@@ -208,7 +226,7 @@ function layout({ ticket, preheader, badge, content, portalUrl, outline, footer 
 
 const REPLY_NOTE = "Replies to this email aren't recorded. Add remarks in the portal. ·";
 
-function newTicket(ticket, { attachmentUrl, portalUrl, now }) {
+function newTicket(ticket, { attachmentUrl, portalUrl, now, top }) {
   const due = fmtWhen(ticket.plan_date, !!ticket.plan_time);
   const badge = { text: "New ticket", late: false };
   const relative = hasDueTime(ticket)
@@ -245,6 +263,7 @@ function newTicket(ticket, { attachmentUrl, portalUrl, now }) {
 
   return layout({
     ticket,
+    top,
     preheader: ["New", ticket.priority, due && `due ${due}`].filter(Boolean).join(" · "),
     badge,
     content,
@@ -253,7 +272,7 @@ function newTicket(ticket, { attachmentUrl, portalUrl, now }) {
   });
 }
 
-function updateEmail(ticket, { update, actor, addedCc, portalUrl, now }) {
+function updateEmail(ticket, { update, actor, addedCc, portalUrl, now, top }) {
   const badge = openBadge(ticket, now);
   const name = actor?.name || update?.author_name || "Someone";
   const status = update?.status ? STATUS_TEXT[update.status] || update.status : "";
@@ -276,10 +295,10 @@ function updateEmail(ticket, { update, actor, addedCc, portalUrl, now }) {
     ]))),
   ].join("");
 
-  return layout({ ticket, preheader: badge.text, badge, content, portalUrl, footer: REPLY_NOTE });
+  return layout({ ticket, preheader: badge.text, badge, content, portalUrl, footer: REPLY_NOTE, top });
 }
 
-function closedEmail(ticket, { update, actor, portalUrl }) {
+function closedEmail(ticket, { update, actor, portalUrl, top }) {
   const badge = closedBadge(ticket);
   const { score } = ticketScore(ticket);
   const closedAt = ticket.done_date || update?.created_at || new Date();
@@ -306,6 +325,7 @@ function closedEmail(ticket, { update, actor, portalUrl }) {
 
   return layout({
     ticket,
+    top,
     preheader: score === null ? badge.text : `${badge.text} · score ${score}`,
     badge,
     content,
@@ -318,8 +338,10 @@ function closedEmail(ticket, { update, actor, portalUrl }) {
 // kind: "new" | "update" | "closed". update: the thread entry this email is
 // about. actor: { name, designation } of whoever acted. addedCc: addresses
 // added to CC in this event.
-module.exports = (ticket, { kind = "update", update = null, actor = null, addedCc = [], attachmentUrl = "", portalUrl = "", now = new Date() } = {}) => {
-  if (kind === "new") return newTicket(ticket, { attachmentUrl, portalUrl, now });
-  if (kind === "closed") return closedEmail(ticket, { update, actor, portalUrl });
-  return updateEmail(ticket, { update, actor, addedCc, portalUrl, now });
+// seq: this mail's number in the ticket's thread (see sendTicketMail.js).
+module.exports = (ticket, { kind = "update", update = null, actor = null, addedCc = [], attachmentUrl = "", portalUrl = "", seq = 0, now = new Date() } = {}) => {
+  const top = { seq, label: { new: "New ticket", closed: "Closed" }[kind] || "Update", at: now };
+  if (kind === "new") return newTicket(ticket, { attachmentUrl, portalUrl, now, top });
+  if (kind === "closed") return closedEmail(ticket, { update, actor, portalUrl, top });
+  return updateEmail(ticket, { update, actor, addedCc, portalUrl, now, top });
 };

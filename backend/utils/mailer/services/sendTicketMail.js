@@ -13,6 +13,24 @@ const EXCLUDE_EMAIL = "software.developer@briskolive.com";
 // same "Re:" subject, which is what Gmail/Outlook use to thread messages.
 const threadId = (ticket) => `<ticket-${ticket._id}@briskolive.com>`;
 
+// This mail's number in the ticket's thread ("1 · New ticket", "2 · Update").
+// Counted on the ticket (mail_count). A ticket raised before the counter
+// existed starts from the mails it has already had: the New mail plus one
+// per earlier update (hasEntry: this mail's own update is already in
+// ticket.updates). Never blocks the mail — falls back to that estimate.
+async function nextMailNumber(ticket, kind, hasEntry) {
+  const already = kind === "new" ? 0 : (ticket.updates?.length || 0) + (hasEntry ? 0 : 1);
+  try {
+    const Ticket = require("../../../models/Ticket");
+    await Ticket.updateOne({ _id: ticket._id, mail_count: { $in: [null, 0] } }, { $set: { mail_count: already } });
+    const t = await Ticket.findOneAndUpdate({ _id: ticket._id }, { $inc: { mail_count: 1 } }, { new: true, projection: { mail_count: 1 } }).lean();
+    return t?.mail_count || already + 1;
+  } catch (err) {
+    console.error("Ticket mail number:", err.message);
+    return already + 1;
+  }
+}
+
 // The portal's Tickets page; ?ticket= opens that ticket.
 const APP_URL = () =>
   (process.env.RMS_APP_URL || process.env.TRAVEL_APP_URL || "http://3.110.162.1:3004").replace(/\/$/, "");
@@ -43,11 +61,13 @@ module.exports = async (ticket, { kind = "update", actorEmail = "", ...event }) 
   // Loads the admin's off days so the card's score skips them.
   await getOffDays();
 
+  const seq = await nextMailNumber(ticket, kind, !!event.update);
+
   return sendMail({
     to: to.join(","),
     cc,
     subject: isNew ? subject : `Re: ${subject}`,
-    html: ticketTemplate(ticket, { ...event, kind, portalUrl }),
+    html: ticketTemplate(ticket, { ...event, kind, portalUrl, seq }),
     ...(isNew
       ? { messageId: threadId(ticket) }
       : { inReplyTo: threadId(ticket), references: [threadId(ticket)] }),

@@ -71,6 +71,9 @@ const TicketSchema = new mongoose.Schema(
     // subject). '' on tickets raised before Dec 2026's "[TKT-0126] …" format:
     // those keep the old "Ticket TKT-0126: …" subject (see sendTicketMail.js).
     mail_subject: { type: String, default: '' },
+    // How many emails this ticket's thread has had — numbers each mail's top
+    // line ("1 · New ticket", "2 · Update", …). See sendTicketMail.js.
+    mail_count: { type: Number, default: 0 },
 
     // Extra addresses the raiser wants looped in on this ticket's emails.
     cc: { type: [String], default: [] },
