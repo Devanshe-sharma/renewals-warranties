@@ -509,41 +509,40 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
             Late + score) — otherwise it would just repeat the status. */}
         {ticketScore(ticket).label !== ticket.status && <ScoreBadge ticket={ticket} />}
       </div>
-      <h3 style={{ margin: "4px 0 12px", overflowWrap: "anywhere" }}>{ticket.title}</h3>
-      <p style={{ margin: "0 0 12px", color: "#374151", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{ticket.description}</p>
+      <h3 style={titleStyle}>{ticket.title}</h3>
+      <div style={descriptionBox}>{ticket.description}</div>
 
+      {/* Details: small label above each value, so they scan easily. */}
       <div style={detailGrid}>
-        <div>
-          <div><b>Raised By:</b> {withDesignation(ticket.raised_by_name, ticket.raised_by_designation)}</div>
-          <div><b>Raised At:</b> {fmtDateTime(ticket.createdAt)}</div>
-          <div><b>Action Needed By:</b> {formatPlan(ticket)}</div>
-        </div>
-        <div>
-          <div><b>Assigned To:</b> {withDesignation(ticket.assigned_to_name || "Admin", ticket.assigned_to_designation)}</div>
-          <div><b>Done By:</b> {ticket.done_date ? fmtDateTime(ticket.done_date) : "—"}</div>
-          {ticket.done_date && (
-            <div style={{ color: "#6B7280" }}>{formatTurnaround(ticket.createdAt, ticket.done_date)}</div>
-          )}
-        </div>
+        <Detail label="Raised by" value={withDesignation(ticket.raised_by_name, ticket.raised_by_designation)} />
+        <Detail label="Assigned to" value={withDesignation(ticket.assigned_to_name || "Admin", ticket.assigned_to_designation)} />
+        <Detail label="Raised at" value={fmtDateTime(ticket.createdAt)} />
+        <Detail label="Action needed by" value={formatPlan(ticket)} />
+        <Detail
+          label="Done on"
+          value={ticket.done_date ? fmtDateTime(ticket.done_date) : "—"}
+          sub={ticket.done_date ? formatTurnaround(ticket.createdAt, ticket.done_date) : ""}
+        />
+        {(ticket.attachment_link || ticket.attachment_file_url) && (
+          <Detail
+            label="Attachment"
+            value={
+              <a href={ticket.attachment_link || `${API}${ticket.attachment_file_url}`} target="_blank" rel="noreferrer">
+                {ticket.attachment_file_name ? ticket.attachment_file_name : "View attachment"}
+              </a>
+            }
+          />
+        )}
       </div>
 
-      <div style={metaRow}>
-        {ticket.cc?.length > 0 && (
-          <span><b>CC:</b> {ticket.cc.join(", ")}</span>
-        )}
-        {(ticket.attachment_link || ticket.attachment_file_url) && (
-          <span>
-            <b>Attachment:</b>{" "}
-            <a
-              href={ticket.attachment_link || `${API}${ticket.attachment_file_url}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              View
-            </a>
-          </span>
-        )}
-      </div>
+      {ticket.cc?.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div style={detailLabel}>CC</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+            {ticket.cc.map((e) => <span key={e} style={ccTag}>{e}</span>)}
+          </div>
+        </div>
+      )}
 
       {isAdmin && isPending && (
         <div style={{ marginBottom: 16 }}>
@@ -554,30 +553,36 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
       )}
 
       {/* ── Status & Remarks thread (1-to-many) ── */}
-      <div style={labelStyle}>Status &amp; Remarks</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+      <div style={sectionHeading}>Status &amp; Remarks</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
         {updates.length === 0 && ticket.remarks && (
           <div style={threadEntry("Assignee")}>
-            <b>Assignee Remarks</b>
-            <div style={{ marginTop: 4, whiteSpace: "pre-wrap" }}>{ticket.remarks}</div>
+            <div style={threadWho}>Assignee remarks</div>
+            <div style={threadText}>{ticket.remarks}</div>
           </div>
         )}
         {updates.length === 0 && !ticket.remarks && (
-          <div style={{ fontSize: 13, color: "#9CA3AF" }}>No remarks yet.</div>
+          <div style={{ fontSize: 14, color: "#9CA3AF" }}>No remarks yet.</div>
         )}
         {updates.map((u) => (
           <div key={u._id} style={threadEntry(u.author_role)}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-              <span>
-                <b>{u.author_role === "Requester" ? "Requester" : u.author_role === "Assignee" ? "Assignee" : "CC"}</b>
-                {" — "}{withDesignation(u.author_name, u.author_designation)}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+              <span style={threadWho}>
+                {u.author_name}
+                {u.author_designation && <span style={threadMeta}> · {u.author_designation}</span>}
+                <span style={roleTag(u.author_role)}>{u.author_role === "Assignee" ? "Assignee" : u.author_role === "Requester" ? "Requester" : "CC"}</span>
               </span>
-              <span style={activityTime}>{fmtDateTime(u.created_at)}</span>
+              <span style={{ ...activityTime, fontSize: 12 }}>{fmtDateTime(u.created_at)}</span>
             </div>
-            {u.status && <div style={{ marginTop: 4 }}><b>Status → {u.status}</b></div>}
-            {u.work_done && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><b>What was done:</b> {u.work_done}</div>}
-            {u.delay_reason && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><b>Reason for delay:</b> {u.delay_reason}</div>}
-            {u.remark && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{u.remark}</div>}
+            {u.status && (
+              <div style={{ marginTop: 8, fontSize: 13, color: "#4B5563" }}>
+                Status changed to{" "}
+                <span style={{ ...badge, ...(STATUS_COLORS[u.status] || STATUS_COLORS.Closed), fontSize: 11, padding: "2px 8px" }}>{u.status}</span>
+              </div>
+            )}
+            {u.work_done && <ThreadField label="What was done" text={u.work_done} />}
+            {u.delay_reason && <ThreadField label="Reason for delay" text={u.delay_reason} />}
+            {u.remark && <div style={threadText}>{u.remark}</div>}
           </div>
         ))}
       </div>
@@ -603,7 +608,7 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
           onChange={(e) => setUpdateRemark(e.target.value)}
           rows={3}
           placeholder="Write a remark..."
-          style={{ ...inputStyle, resize: "vertical" }}
+          style={{ ...inputStyle, fontSize: 14, lineHeight: 1.6, resize: "vertical" }}
         />
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
           <button
@@ -618,7 +623,7 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
       </div>
 
       <div style={{ marginTop: 16 }}>
-        <div style={labelStyle}>Activity</div>
+        <div style={sectionHeading}>Activity</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
           {(ticket.activity || []).map((a, i) => (
             <div key={i} style={activityRow}>
@@ -668,7 +673,7 @@ const descCell = {
 };
 
 const body = {
-  padding: 16,
+  padding: "20px clamp(16px, 4vw, 24px)",
   background: "#FAFBFC",
 };
 
@@ -685,15 +690,60 @@ const badge = {
   fontWeight: 600,
 };
 
-const metaRow = {
-  display: "flex",
-  gap: "8px 24px",
-  fontSize: 13,
-  color: "#4B5563",
-  flexWrap: "wrap",
-  marginBottom: 12,
+// ── Ticket window: readable text (Dec 2026) ─────────────────────────────
+const titleStyle = { margin: "6px 0 12px", fontSize: 20, lineHeight: 1.3, color: "#111827", overflowWrap: "anywhere" };
+
+const descriptionBox = {
+  background: "#fff",
+  border: "1px solid #E5E7EB",
+  borderRadius: 8,
+  padding: "14px 16px",
+  marginBottom: 16,
+  fontSize: 15,
+  lineHeight: 1.65,
+  color: "#1F2937",
+  whiteSpace: "pre-wrap",
   overflowWrap: "anywhere",
 };
+
+const detailLabel = { fontSize: 11, fontWeight: 600, color: "#6B7280", textTransform: "uppercase", letterSpacing: 0.5 };
+
+function Detail({ label, value, sub }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div style={detailLabel}>{label}</div>
+      <div style={{ fontSize: 14, color: "#111827", marginTop: 2, overflowWrap: "anywhere" }}>{value}</div>
+      {sub && <div style={{ fontSize: 12, color: "#6B7280" }}>{sub}</div>}
+    </div>
+  );
+}
+
+const ccTag = { fontSize: 12, color: "#374151", background: "#F3F4F6", border: "1px solid #E5E7EB", borderRadius: 999, padding: "2px 10px", overflowWrap: "anywhere" };
+
+const sectionHeading = { fontSize: 14, fontWeight: 700, color: "#111827", marginTop: 4 };
+
+const threadWho = { fontSize: 14, fontWeight: 600, color: "#111827" };
+const threadMeta = { fontWeight: 400, color: "#6B7280" };
+const threadText = { marginTop: 8, fontSize: 14, lineHeight: 1.7, color: "#1F2937", whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+
+const ROLE_TAG = {
+  Assignee: { background: "#DBEAFE", color: "#1E40AF" },
+  Requester: { background: "#FEF3C7", color: "#92400E" },
+  CC: { background: "#F3F4F6", color: "#374151" },
+};
+const roleTag = (role) => ({
+  ...(ROLE_TAG[role] || ROLE_TAG.CC),
+  marginLeft: 8, fontSize: 11, fontWeight: 600, padding: "1px 8px", borderRadius: 999, verticalAlign: "middle",
+});
+
+function ThreadField({ label, text }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div style={detailLabel}>{label}</div>
+      <div style={{ ...threadText, marginTop: 2 }}>{text}</div>
+    </div>
+  );
+}
 
 const updateBox = {
   background: "#F9FAFB",
@@ -705,25 +755,24 @@ const updateBox = {
 
 const detailGrid = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))",
-  gap: 12,
-  fontSize: 13,
-  color: "#374151",
-  lineHeight: 1.7,
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
+  gap: "14px 24px",
+  lineHeight: 1.5,
   background: "#fff",
   border: "1px solid #E5E7EB",
   borderRadius: 8,
-  padding: 12,
+  padding: "14px 16px",
   marginBottom: 12,
 };
 
+// White card with a coloured left edge per role — easier to read long
+// remarks on than a tinted box.
 const threadEntry = (role) => ({
-  fontSize: 13,
-  color: "#374151",
-  background: role === "Assignee" ? "#EFF6FF" : role === "Requester" ? "#FFFBEB" : "#F9FAFB",
-  border: `1px solid ${role === "Assignee" ? "#BFDBFE" : role === "Requester" ? "#FDE68A" : "#E5E7EB"}`,
+  background: "#fff",
+  border: "1px solid #E5E7EB",
+  borderLeft: `3px solid ${role === "Assignee" ? "#60A5FA" : role === "Requester" ? "#FBBF24" : "#D1D5DB"}`,
   borderRadius: 8,
-  padding: "10px 12px",
+  padding: "12px 16px",
 });
 
 const labelStyle = {

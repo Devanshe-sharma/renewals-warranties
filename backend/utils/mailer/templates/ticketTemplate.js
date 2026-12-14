@@ -287,7 +287,7 @@ function updateEmail(ticket, { update, actor, addedCc, portalUrl, now, top }) {
   const content = [
     section(`
       <div style="font-size:14px; color:${C.muted}; margin-bottom:6px;">${esc(kicker)}</div>
-      <div style="font-size:19px; font-weight:500; line-height:1.45; color:${C.text};">${multiline(big)}</div>`),
+      <div style="font-size:15px; font-weight:400; line-height:1.55; color:${C.text};">${multiline(big)}</div>`),
     section(ruled(rows([
       ["Ticket", esc(ticket.raised_by_name ? `${ticket.title} for ${ticket.raised_by_name}` : ticket.title)],
       [overdue ? "Was due" : "Due", esc(fmtWhen(ticket.plan_date, !!ticket.plan_time))],

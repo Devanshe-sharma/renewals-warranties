@@ -1,7 +1,14 @@
 require('dotenv').config();
-require("./cron/renewalReminderCron");
-require("./cron/travelEscalationCron");
-require("./cron/ticketEscalationCron");
+// Scheduled jobs (renewal reminders, travel / ticket escalations) send real
+// mail and use the live database. DISABLE_CRONS=true skips them — for a local
+// backend, so it doesn't send the same reminders the server does.
+if (process.env.DISABLE_CRONS === 'true') {
+  console.log('⏸  Scheduled jobs disabled (DISABLE_CRONS=true)');
+} else {
+  require("./cron/renewalReminderCron");
+  require("./cron/travelEscalationCron");
+  require("./cron/ticketEscalationCron");
+}
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
