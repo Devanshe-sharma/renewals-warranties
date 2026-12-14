@@ -5,6 +5,7 @@
 // HR-Forms dedupes by ticket id, so calling this again for the same ticket
 // is safe — the hourly cron (cron/ticketEscalationCron.js) relies on that.
 const Ticket = require("../models/Ticket");
+const MAIL = require("./mailer/constants/mailRecipients");
 
 async function reportTicketEscalation(ticket) {
   const url = process.env.HR_TICKET_ESCALATION_URL;
@@ -24,6 +25,9 @@ async function reportTicketEscalation(ticket) {
       raisedAt: ticket.createdAt,
       raisedByEmail: ticket.raised_by_email,
       raisedByName: ticket.raised_by_name,
+      // The escalation is raised by the ticket admin (admin@ — HR-Forms
+      // resolves it to whoever holds that mailbox now, e.g. Ranjeet).
+      adminEmail: MAIL.ADMIN[0],
     }),
   });
 
