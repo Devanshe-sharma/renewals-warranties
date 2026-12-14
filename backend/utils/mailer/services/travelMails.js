@@ -1,7 +1,15 @@
 const fs = require("fs");
 const path = require("path");
-const sendMail = require("../../sendMail");
+const baseSendMail = require("../../sendMail");
 const MAIL = require("../constants/mailRecipients");
+
+// Every travel mail CCs DA Automation (MAIL.AUTOMATION), like the renewal
+// and ticket mails — once, and not if it's already in To.
+const sendMail = (mail) => {
+  const to = String(mail.to || "").toLowerCase().split(",").map((e) => e.trim());
+  const cc = Array.isArray(mail.cc) ? mail.cc : String(mail.cc || "").split(",");
+  return baseSendMail({ ...mail, cc: clean([...cc, ...MAIL.AUTOMATION]).filter((e) => !to.includes(e)) });
+};
 const { describeLag, EVENT_GRACE_DAYS } = require("../../travel/travelRules");
 
 // Same rule as the ticket mails: the account these mails send from is never

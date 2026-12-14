@@ -21,7 +21,7 @@ const APP_URL = () =>
 // also takes update / actor / addedCc. actorEmail: whoever triggered the
 // mail; the mail goes To the other side (raiser acts → admin, otherwise →
 // raiser) and everyone else in the chain is CC'd (admin, raiser, ticket CCs
-// and Management), so all of them stay in the same thread.
+// Management and DA Automation), so all of them stay in the same thread.
 module.exports = async (ticket, { kind = "update", actorEmail = "", ...event }) => {
   const isNew = kind === "new";
   const lower = (e) => String(e || "").trim().toLowerCase();
@@ -30,7 +30,8 @@ module.exports = async (ticket, { kind = "update", actorEmail = "", ...event }) 
   const actorIsRaiser = raiser && lower(actorEmail) === raiser;
 
   let to = actorIsRaiser || !raiser || raiser === EXCLUDE_EMAIL ? admins : [raiser];
-  const everyone = [...admins, raiser, ...(ticket.cc || []).map(lower), ...MAIL.MANAGEMENT.map(lower)];
+  // DA Automation is CC'd on every ticket mail, like renewals and travel.
+  const everyone = [...admins, raiser, ...(ticket.cc || []).map(lower), ...MAIL.MANAGEMENT.map(lower), ...MAIL.AUTOMATION.map(lower)];
   const cc = [...new Set(everyone)].filter((e) => e && e !== EXCLUDE_EMAIL && !to.includes(e));
   to = to.filter((e) => e !== EXCLUDE_EMAIL);
 
