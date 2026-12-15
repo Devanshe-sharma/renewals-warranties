@@ -96,20 +96,29 @@ const TravelRequestSchema = new mongoose.Schema(
     adminRemarks: { type: String, default: '' },
 
     // ── Scoring (negative points) ──
-    // Employee: days between the event being created and this request, past a 2-day grace.
+    // Linked event: days between the event being created and this request
+    // (context for the manager, not scored).
     eventLagDays: { type: Number, default: null },
+    // Employee: should request by one month before departure (noticeDeadline,
+    // "YYYY-MM-DD"); -1 per day after it. See utils/travel/travelRules.js.
+    noticeDeadline: { type: String, default: '' },
+    noticeLateDays: { type: Number, default: 0 },
     employeeScore: { type: Number, default: 0 },
     // Admin: days booked past adminDueAt. Always 0 on a short-notice request.
     adminDelayDays: { type: Number, default: 0 },
     adminScore: { type: Number, default: 0 },
 
-    // Submitted less than a month (30 days) before departure. Escalated
+    // Submitted after noticeDeadline (less than a month before departure). Escalated
     // against the employee on the HR-Forms Escalations dashboard (raised by
     // the Admin); hrEscalatedAt stays null until HR-Forms accepts it, so the
     // hourly cron can retry. The Admin isn't scored on these requests.
     shortNotice: { type: Boolean, default: false },
     hrEscalatedAt: { type: Date, default: null },
     hrEscalationCase: { type: String, default: '' },
+
+    // How many emails this request's thread has had — numbers each mail's top
+    // line ("1 · New request", "2 · Approved", …). See travelMails.js.
+    mailCount: { type: Number, default: 0 },
 
     // ── Escalation tracking (each sent once) ──
     managerReminderSentAt: { type: Date, default: null },

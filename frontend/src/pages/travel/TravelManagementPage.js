@@ -232,7 +232,7 @@ export default function TravelManagementPage({ onNew }) {
 
               <div className="rw-table-wrap" style={s.tableWrap}>
                 {/* Category, Department, Hotel and Requested On hide on laptops;
-                    Return, Estimate and Event → Request on tablets (all still in
+                    Return, Estimate and Notice on tablets (all still in
                     the details modal); on phones each row becomes a card.
                     Multi-line cells wrap their content in one <div> so it stays
                     stacked when the cell turns into a flex "label value" line. */}
@@ -242,7 +242,7 @@ export default function TravelManagementPage({ onNew }) {
                       {[
                         ["Travel ID"], ["Employee"], ["Category", "rw-col-lg"], ["Department", "rw-col-lg"],
                         ["Route"], ["Departure"], ["Return", "rw-col-md"], ["Hotel", "rw-col-lg"],
-                        ["Est. Travel Cost", "rw-col-md"], ["Event → Request", "rw-col-md"], ["Approving Manager"],
+                        ["Est. Travel Cost", "rw-col-md"], ["Notice", "rw-col-md"], ["Approving Manager"],
                         ["Status"], ["Admin Booking"], ["Requested On", "rw-col-lg"], ["Action"],
                       ].map(([h, cls]) => (
                         <th key={h} className={cls} style={s.th}>{h}</th>
@@ -285,14 +285,13 @@ export default function TravelManagementPage({ onNew }) {
                             )}
                           </div>
                         </td>
-                        <td className="rw-col-md" data-label="Event → Request" style={s.td}>
-                          {t.eventName ? (
-                            <div>
-                              <div style={{ whiteSpace: "nowrap" }}>{t.eventLagDays === 0 ? "Same day" : `${t.eventLagDays} day(s)`}</div>
-                              <div style={s.sub}>{t.eventName}</div>
-                              <div style={s.sub}>Score: <Score value={t.employeeScore} /></div>
-                            </div>
-                          ) : <span style={s.sub}>No event</span>}
+                        <td className="rw-col-md" data-label="Notice" style={s.td}>
+                          <div>
+                            <div style={{ whiteSpace: "nowrap" }}>{t.noticeLateDays > 0 ? `${t.noticeLateDays} day(s) late` : t.noticeDeadline ? "On time" : "—"}</div>
+                            {t.noticeDeadline && <div style={s.sub}>Due by {fmtDate(t.noticeDeadline)}</div>}
+                            <div style={s.sub}>Score: <Score value={t.employeeScore} /></div>
+                            {t.eventName && <div style={s.sub}>{t.eventName}</div>}
+                          </div>
                         </td>
                         <td data-label="Manager" style={s.td}>
                           <div>
@@ -420,6 +419,14 @@ function DetailsModal({ t, action, onClose }) {
               ? `${t.returnFrom || t.to} → ${t.returnTo || t.from} · ${fmtDate(t.returnDate)}${t.returnTime ? ` · ${t.returnTime}` : ""}${t.returnMode ? ` · ${t.returnMode}` : ""}`
               : "Not required"}
           </F>
+          {t.noticeDeadline && (
+            <F label="Notice">
+              Due by {fmtDate(t.noticeDeadline)} ·{" "}
+              {t.noticeLateDays > 0
+                ? <span style={{ color: "#b91c1c" }}>{t.noticeLateDays} day(s) late · score {t.employeeScore}</span>
+                : "on time"}
+            </F>
+          )}
         </Section>
 
         <Section title="Hotel">
@@ -451,7 +458,6 @@ function DetailsModal({ t, action, onClose }) {
             <F label="Event">{t.eventName}</F>
             <F label="Event date">{fmtDate(t.eventDate)}</F>
             <F label="Event → request">{t.eventLagDays === 0 ? "Same day" : `${t.eventLagDays} day(s)`}</F>
-            <F label="Late score"><Score value={t.employeeScore || 0} /></F>
           </Section>
         )}
 
@@ -546,10 +552,16 @@ function ActionModal({ action, token, onClose, onDone }) {
         <div style={{ fontSize: 13, color: "#4b5563" }}>
           {t.employee} · {t.from} → {t.to} · {fmtDate(t.outDate)} {t.outTime && `(${t.outTime})`} · {money(t.estimate)}
         </div>
+        {t.noticeDeadline && (
+          <div style={{ marginTop: 10, fontSize: 13, background: t.noticeLateDays > 0 ? "#fef2f2" : "#f0fdf4", borderRadius: 8, padding: "8px 12px" }}>
+            Should have been requested by <b>{fmtDate(t.noticeDeadline)}</b> (1 month before departure) · requested {fmtDateTime(t.createdAt)}
+            {t.noticeLateDays > 0 ? <> — <b>{t.noticeLateDays} day(s) late</b>, late score <b>{t.employeeScore}</b></> : " — on time"}
+          </div>
+        )}
         {t.eventName && (
-          <div style={{ marginTop: 10, fontSize: 13, background: t.employeeScore < 0 ? "#fef2f2" : "#eff6ff", borderRadius: 8, padding: "8px 12px" }}>
+          <div style={{ marginTop: 10, fontSize: 13, background: "#eff6ff", borderRadius: 8, padding: "8px 12px" }}>
             Event “{t.eventName}” created {fmtDateTime(t.eventCreatedAt)} · request raised {fmtDateTime(t.createdAt)} ·{" "}
-            <b>{t.eventLagDays === 0 ? "same day" : `${t.eventLagDays} day(s) later`}</b> · late score <b>{t.employeeScore || 0}</b>
+            <b>{t.eventLagDays === 0 ? "same day" : `${t.eventLagDays} day(s) later`}</b>
           </div>
         )}
         {kind === "admin" && t.adminDueAt && (

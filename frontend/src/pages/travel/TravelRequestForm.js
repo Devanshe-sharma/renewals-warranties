@@ -3,7 +3,7 @@ import { Autocomplete, TextField } from "@mui/material";
 import { UserContext } from "../../context/UserContext";
 import Navbar, { NavbarButton } from "../../components/navbar";
 import {
-  travelApi, errorMessage, departureAt, eventLag, fmtDate, fmtDateTime, MIN_NOTICE_HOURS, EVENT_GRACE_DAYS,
+  travelApi, errorMessage, departureAt, eventLag, noticeScore, fmtDate, fmtDateTime, MIN_NOTICE_HOURS,
 } from "./travelStore";
 
 const DEPARTMENTS = ["Admin", "Engineering", "Production", "Sales", "HR", "Accounts", "IT", "Management"];
@@ -310,6 +310,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
   const selectedManager = employees.find((e) => e.email && e.email === form.managerEmail) || null;
   const selectedEvent = events.find((e) => e.id === form.eventId) || null;
   const lag = selectedEvent ? eventLag(selectedEvent.createdAt) : null;
+  const notice = noticeScore(form.outDate);
 
   const input = (k, type = "text", extra = {}) => (
     <input style={s.input} type={type} value={form[k]} onChange={set(k)} {...extra} />
@@ -528,12 +529,9 @@ export default function TravelRequestForm({ onSave, onCancel }) {
               </select>
               {eventsError && <span style={{ fontSize: 11, color: "#b91c1c" }}>{eventsError}</span>}
               {selectedEvent && lag && (
-                <div style={lag.score < 0 ? s.warn : s.note}>
+                <div style={s.note}>
                   Event created on <b>{fmtDateTime(selectedEvent.createdAt)}</b> · travel request raised{" "}
-                  <b>{lag.days === 0 ? "the same day" : `${lag.days} day${lag.days === 1 ? "" : "s"} later`}</b>.{" "}
-                  {lag.score < 0
-                    ? <>Raised after the {EVENT_GRACE_DAYS}-day grace period — late score <b>{lag.score}</b>. Your manager will see this.</>
-                    : <>Within the {EVENT_GRACE_DAYS}-day grace period — no late score.</>}
+                  <b>{lag.days === 0 ? "the same day" : `${lag.days} day${lag.days === 1 ? "" : "s"} later`}</b>.
                 </div>
               )}
             </Field>
@@ -577,6 +575,14 @@ export default function TravelRequestForm({ onSave, onCancel }) {
             <Field label="Departure Time Slot">{select("outTime", TIME_SLOTS, { placeholder: "Select time slot" })}</Field>
             <Field label="Onward Mode">{select("outMode", modes)}</Field>
           </div>
+          {notice && (
+            <div style={{ ...(notice.late > 0 ? s.warn : s.note), marginTop: 10 }}>
+              Travel should be requested by <b>{fmtDate(notice.deadline)}</b> (1 month before departure).{" "}
+              {notice.late > 0
+                ? <>This request is <b>{notice.late} day{notice.late === 1 ? "" : "s"} late</b> — late score <b>{notice.score}</b>, and it will be escalated. Your manager will see this.</>
+                : <>On time — no late score.</>}
+            </div>
+          )}
           {form.outMode === "Train" && railNote}
 
           <hr style={s.hr} />

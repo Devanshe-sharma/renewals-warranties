@@ -10,8 +10,8 @@ const MIN_NOTICE_HOURS = { Normal: 48, Tatkal: 24 };
 // Admin gets 2 days from manager approval to book.
 const ADMIN_BOOKING_WINDOW_HOURS = 48;
 
-// Employee: no penalty for raising the travel request within 2 days of the
-// event being created; -1 point for every full day after that.
+// Linked event: how many days after the event was created the request came
+// in — shown to the manager for context, not scored.
 const EVENT_GRACE_DAYS = 2;
 
 // Escalation timings.
@@ -47,19 +47,32 @@ function noticeError(departure, bookingType, now = new Date()) {
     : 'Travel requests must be raised at least 2 days before departure so Admin can arrange tickets. For Tatkal, at least 24 hours.';
 }
 
-function employeeLateScore(eventCreatedAt, requestedAt = new Date()) {
-  if (!eventCreatedAt) return { eventLagDays: null, employeeScore: 0 };
-  const lag = Math.max(0, Math.floor((requestedAt - new Date(eventCreatedAt)) / DAY));
-  return { eventLagDays: lag, employeeScore: lag > EVENT_GRACE_DAYS ? EVENT_GRACE_DAYS - lag : 0 };
+function eventLag(eventCreatedAt, requestedAt = new Date()) {
+  if (!eventCreatedAt) return { eventLagDays: null };
+  return { eventLagDays: Math.max(0, Math.floor((requestedAt - new Date(eventCreatedAt)) / DAY)) };
 }
 
-// A request submitted less than this long before departure is escalated
-// against the employee in HR-Forms, and the Admin isn't scored on it.
-const SHORT_NOTICE_DAYS = 30;
+// Employee notice: travel must be requested at least one calendar month
+// before departure — departure 14 Jan → by 14 Dec. Each day after that is
+// -1 (filled 18 Dec → -4). Such a request is "short notice": escalated
+// against whoever filled it in HR-Forms, and the Admin isn't scored on it.
+// Calendar days in IST. A month-end that doesn't exist one month earlier
+// falls back to that month's last day (31 Mar → 28/29 Feb).
+const istYmd = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const ymdDay = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / DAY;
 
-function isShortNotice(departure, submittedAt = new Date()) {
-  if (!departure) return false;
-  return new Date(departure) - new Date(submittedAt) < SHORT_NOTICE_DAYS * DAY;
+function noticeDeadline(outDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(outDate || '')) return '';
+  const [y, m, d] = outDate.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m - 1, 0)).getUTCDate(); // last day of the previous month
+  return new Date(Date.UTC(y, m - 2, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+
+function employeeNoticeScore(outDate, submittedAt = new Date()) {
+  const deadline = noticeDeadline(outDate);
+  if (!deadline) return { noticeDeadline: '', noticeLateDays: 0, employeeScore: 0, shortNotice: false };
+  const late = Math.max(0, ymdDay(istYmd(submittedAt)) - ymdDay(deadline));
+  return { noticeDeadline: deadline, noticeLateDays: late, employeeScore: -late, shortNotice: late > 0 };
 }
 
 // Full days (rounded up) past the due time; 0 if on time. On a short-notice
@@ -86,11 +99,11 @@ module.exports = {
   MANAGER_REMINDER_HOURS,
   MANAGER_ESCALATE_HOURS,
   ADMIN_REMINDER_HOURS,
-  SHORT_NOTICE_DAYS,
-  isShortNotice,
+  noticeDeadline,
+  employeeNoticeScore,
+  eventLag,
   departureAt,
   noticeError,
-  employeeLateScore,
   adminDelay,
   describeLag,
 };

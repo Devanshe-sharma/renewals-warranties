@@ -171,8 +171,9 @@ router.post("/requests", async (req, res) => {
       eventName: event?.name || "",
       eventDate: event?.date || null,
       eventCreatedAt: event?.createdAt || null,
-      ...rules.employeeLateScore(event?.createdAt, now),
-      shortNotice: rules.isShortNotice(departure, now),
+      ...rules.eventLag(event?.createdAt, now),
+      // Late score + short notice: filled after "one month before departure".
+      ...rules.employeeNoticeScore(b.outDate, now),
       status: "Pending Manager Approval",
       createdBy: myEmail(req),
       activity: [{ by_name: req.user.name, by_email: myEmail(req), action: "created", message: "Travel request submitted" }],

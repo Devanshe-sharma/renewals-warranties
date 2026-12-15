@@ -47,8 +47,26 @@ export function departureAt(outDate, outTime) {
 
 export function eventLag(eventCreatedAt, at = new Date()) {
   if (!eventCreatedAt) return null;
-  const days = Math.max(0, Math.floor((at - new Date(eventCreatedAt)) / 86400000));
-  return { days, score: -Math.max(0, days - EVENT_GRACE_DAYS) };
+  return { days: Math.max(0, Math.floor((at - new Date(eventCreatedAt)) / 86400000)) };
+}
+
+// Travel must be requested by one calendar month before departure
+// (departure 14 Jan → by 14 Dec); -1 per day after that. Mirrors
+// employeeNoticeScore in backend/utils/travel/travelRules.js.
+const DAY_MS = 86400000;
+const istYmd = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const ymdDay = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / DAY_MS;
+export function noticeDeadline(outDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(outDate || "")) return "";
+  const [y, m, d] = outDate.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 2, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+export function noticeScore(outDate, at = new Date()) {
+  const deadline = noticeDeadline(outDate);
+  if (!deadline) return null;
+  const late = Math.max(0, ymdDay(istYmd(at)) - ymdDay(deadline));
+  return { deadline, late, score: -late };
 }
 
 export const fmtDate = (d) => {
