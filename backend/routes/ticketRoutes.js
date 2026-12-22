@@ -48,6 +48,11 @@ const MIN_PLAN_DAYS_BY_PRIORITY = { Critical: 0, Medium: 2, Low: 4 };
 const ESCALATION_NOTICE_HOURS = 24;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+// Ticket categories. Stationery requests are never escalated for short
+// notice, whatever their priority or Action Needed By time.
+const CATEGORIES = ["General", "Stationery"];
+const NO_ESCALATION_CATEGORIES = ["Stationery"];
+
 function minPlanDate(priority) {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -184,11 +189,13 @@ router.get("/:id", async (req, res) => {
 //
 router.post("/", async (req, res) => {
   try {
-    const { title, description, priority, attachment_link, attachment_file_url, attachment_file_name, plan_date, plan_time, cc } = req.body;
+    const { title, description, priority, category: rawCategory, attachment_link, attachment_file_url, attachment_file_name, plan_date, plan_time, cc } = req.body;
 
     if (!title?.trim() || !description?.trim()) {
       return res.status(400).json({ success: false, message: "Title and description are required" });
     }
+
+    const category = CATEGORIES.includes(rawCategory) ? rawCategory : "General";
 
     // Action Needed By — required. The form sends plan_date as the combined
     // date + time instant, plus the "HH:MM" it was built from.
@@ -215,7 +222,9 @@ router.post("/", async (req, res) => {
     }
 
     const offDays = new Set(await getOffDays());
-    const shortNotice = workingHoursBetween(now, planAt, offDays) < ESCALATION_NOTICE_HOURS;
+    const shortNotice =
+      !NO_ESCALATION_CATEGORIES.includes(category) &&
+      workingHoursBetween(now, planAt, offDays) < ESCALATION_NOTICE_HOURS;
 
     const [raiserHr, assigneeHr] = await Promise.all([
       hrLookup(req.user.email),
@@ -226,6 +235,7 @@ router.post("/", async (req, res) => {
       title: title.trim(),
       description: description.trim(),
       priority,
+      category,
       attachment_link: attachment_link || "",
       attachment_file_url: attachment_file_url || "",
       attachment_file_name: attachment_file_url ? String(attachment_file_name || "").trim().slice(0, 200) : "",

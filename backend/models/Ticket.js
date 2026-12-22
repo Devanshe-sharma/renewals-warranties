@@ -52,6 +52,13 @@ const TicketSchema = new mongoose.Schema(
       enum: ['Low', 'Medium', 'Critical'],
       default: 'Medium',
     },
+    // Stationery tickets can be raised (Critical included) for any time
+    // without a short-notice escalation — see ticketRoutes.js.
+    category: {
+      type: String,
+      enum: ['General', 'Stationery'],
+      default: 'General',
+    },
     status: {
       type: String,
       enum: ['Open', 'In Progress', 'Resolved', 'Closed'],

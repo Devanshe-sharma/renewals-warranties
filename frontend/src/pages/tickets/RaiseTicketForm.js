@@ -13,6 +13,11 @@ const PRIORITIES = ["Low", "Medium", "Critical"];
 // can't be trusted.
 const MIN_PLAN_DAYS_BY_PRIORITY = { Critical: 0, Medium: 2, Low: 4 };
 
+// Stationery tickets are never escalated for short notice (mirrors
+// NO_ESCALATION_CATEGORIES in backend/routes/ticketRoutes.js).
+const CATEGORIES = ["General", "Stationery"];
+const NO_ESCALATION_CATEGORIES = ["Stationery"];
+
 const toISODate = (d) => d.toISOString().split("T")[0];
 
 const minPlanDate = (priority) => {
@@ -29,7 +34,7 @@ const ESCALATION_NOTICE_HOURS = 24;
 // Plan date + time as an instant in the browser's local time zone.
 const planInstant = (date, time) => (date && time ? new Date(`${date}T${time}`) : null);
 
-const BLANK = { title: "", description: "", priority: "Medium", attachment_link: "", plan_date: "", plan_time: "" };
+const BLANK = { title: "", description: "", priority: "Medium", category: "General", attachment_link: "", plan_date: "", plan_time: "" };
 
 export default function RaiseTicketForm({ onSave, onCancel }) {
   const { token } = useContext(UserContext);
@@ -183,6 +188,22 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             style={{ ...inputStyle, resize: "vertical" }}
           />
 
+          <label style={labelStyle}>Category</label>
+          <select
+            value={form.category}
+            onChange={(e) => set("category", e.target.value)}
+            style={inputStyle}
+          >
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          {form.category === "Stationery" && (
+            <span style={hintStyle}>
+              Stationery tickets can be raised as Critical at any time. No escalation is raised.
+            </span>
+          )}
+
           <label style={labelStyle}>Priority</label>
           <select
             value={form.priority}
@@ -220,7 +241,8 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             const planAt = planInstant(form.plan_date, form.plan_time);
             const now = new Date();
             const hoursLeft = planAt && planAt > now ? workingHoursBetween(now, planAt, offDays) : null;
-            return hoursLeft !== null && hoursLeft < ESCALATION_NOTICE_HOURS ? (
+            return !NO_ESCALATION_CATEGORIES.includes(form.category) &&
+              hoursLeft !== null && hoursLeft < ESCALATION_NOTICE_HOURS ? (
               <div style={escalationWarning} role="alert">
                 ⚠️ This Action Needed By time is less than {ESCALATION_NOTICE_HOURS} working hours away
                 (week-offs, holidays and the admin's leave days don't count). If you submit,

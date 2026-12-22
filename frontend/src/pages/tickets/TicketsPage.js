@@ -28,6 +28,7 @@ const STATUS_COLORS = {
 const PENDING_STATUSES = ["Open", "In Progress"];
 const DONE_STATUSES = ["Resolved", "Closed"];
 const PRIORITIES = ["Low", "Medium", "Critical"];
+const STATIONERY_BADGE = { background: "#EDE9FE", color: "#6D28D9" };
 
 // Summary cards double as quick filters. "all" (every ticket) is the default
 // view; "pending" is the old Pending tab.
@@ -361,6 +362,7 @@ export default function TicketsPage({ mineOnly = false }) {
                     </td>
                     <td data-label="Priority" style={cell} onClick={() => setSelectedId(ticket._id)}>
                       <span style={{ ...badge, ...(PRIORITY_COLORS[ticket.priority] || {}) }}>{ticket.priority}</span>
+                      {ticket.category === "Stationery" && <span style={{ ...badge, ...STATIONERY_BADGE, marginLeft: 4 }}>Stationery</span>}
                     </td>
                     <td className="rw-col-lg" data-label="Raised To" style={cell} onClick={() => setSelectedId(ticket._id)}>
                       {ticket.assigned_to_name || "Admin"}
@@ -504,6 +506,7 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
         <span style={ticketIdStyle}>{ticket.ticket_id}</span>
         <span style={{ ...badge, ...(PRIORITY_COLORS[ticket.priority] || {}) }}>{ticket.priority}</span>
+        {ticket.category === "Stationery" && <span style={{ ...badge, ...STATIONERY_BADGE }}>Stationery</span>}
         <span style={{ ...badge, ...(STATUS_COLORS[ticket.status] || {}) }}>{ticket.status}</span>
         {/* Only when it adds something (Overdue / Closed (In Time) / Closed
             Late + score) — otherwise it would just repeat the status. */}
