@@ -54,12 +54,15 @@ const TravelRequestSchema = new mongoose.Schema(
     outTime: { type: String, default: '' }, // time slot label
     departureAt: { type: Date, default: null }, // start of the slot, IST
     outMode: { type: String, default: '' },
+    // What "Other" means, typed on the form when the mode is Other.
+    outModeOther: { type: String, default: '' },
     returnRequired: { type: String, default: 'Yes' },
     returnFrom: { type: String, default: '' },
     returnTo: { type: String, default: '' },
     returnDate: { type: String, default: '' },
     returnTime: { type: String, default: '' },
     returnMode: { type: String, default: '' },
+    returnModeOther: { type: String, default: '' },
     railEntitlement: { type: String, default: '' },
 
     // ── Hotel ──
@@ -99,16 +102,21 @@ const TravelRequestSchema = new mongoose.Schema(
     // Linked event: days between the event being created and this request
     // (context for the manager, not scored).
     eventLagDays: { type: Number, default: null },
-    // Employee: should request by one month before departure (noticeDeadline,
-    // "YYYY-MM-DD"); -1 per day after it. See utils/travel/travelRules.js.
+    // Employee: should request by noticeDeadline, set by the onward mode —
+    // Flight/Train/Bus 1 month before departure ("YYYY-MM-DD"), Company Car
+    // 24 h / Hired Car 12 h (ISO instant); -1 per day after it. Own Vehicle
+    // and Other have no rule ('' and score 0). noticeRule is the rule's text
+    // ("24 hours before departure"); '' on requests from before Dec 2026,
+    // which were all 1 month. See utils/travel/travelRules.js.
     noticeDeadline: { type: String, default: '' },
+    noticeRule: { type: String, default: '' },
     noticeLateDays: { type: Number, default: 0 },
     employeeScore: { type: Number, default: 0 },
     // Admin: days booked past adminDueAt. Always 0 on a short-notice request.
     adminDelayDays: { type: Number, default: 0 },
     adminScore: { type: Number, default: 0 },
 
-    // Submitted after noticeDeadline (less than a month before departure). Escalated
+    // Submitted after noticeDeadline (less notice than the mode needs). Escalated
     // against the employee on the HR-Forms Escalations dashboard (raised by
     // the Admin); hrEscalatedAt stays null until HR-Forms accepts it, so the
     // hourly cron can retry. The Admin isn't scored on these requests.

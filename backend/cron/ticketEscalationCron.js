@@ -8,7 +8,8 @@ const { reportTravelEscalation } = require("../utils/hrTravelEscalation");
 // down, or the call failed when the ticket was raised). Hourly, same as the
 // travel escalation cron.
 async function retryTicketEscalations() {
-  const pending = await Ticket.find({ short_notice: true, hr_escalated_at: null });
+  // Tickets with a short-notice reason are never escalated (see utils/createTicket.js).
+  const pending = await Ticket.find({ short_notice: true, hr_escalated_at: null, short_notice_reason: { $in: [null, ''] } });
   for (const t of pending) {
     try {
       await reportTicketEscalation(t);

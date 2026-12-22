@@ -112,8 +112,8 @@ const FORM_FIELDS = [
   "employee", "employeeEmail", "empid", "designation", "category", "dept", "purpose",
   "manager", "managerEmail",
   "journeyType", "unplannedApproved", "bookingType",
-  "from", "to", "outDate", "outTime", "outMode",
-  "returnRequired", "returnFrom", "returnTo", "returnDate", "returnTime", "returnMode", "railEntitlement",
+  "from", "to", "outDate", "outTime", "outMode", "outModeOther",
+  "returnRequired", "returnFrom", "returnTo", "returnDate", "returnTime", "returnMode", "returnModeOther", "railEntitlement",
   "hotel", "hotelAddress", "checkin", "checkout", "nights", "room",
   "estimate", "pettyCash", "pettyCashAmount", "remarks", "eventId",
 ];
@@ -134,8 +134,15 @@ router.post("/requests", async (req, res) => {
 
   b.bookingType = b.bookingType === "Tatkal" ? "Tatkal" : "Normal";
   const departure = rules.departureAt(b.outDate, b.outTime);
-  const noticeErr = rules.noticeError(departure, b.bookingType);
+  const noticeErr = rules.noticeError(b.outDate);
   if (noticeErr) return fail(res, 400, noticeErr);
+
+  // "Other" mode needs a description; any other mode drops it.
+  const isReturn = b.returnRequired === "Yes";
+  b.outModeOther = b.outMode === "Other" ? String(b.outModeOther || "").trim().slice(0, 100) : "";
+  b.returnModeOther = isReturn && b.returnMode === "Other" ? String(b.returnModeOther || "").trim().slice(0, 100) : "";
+  if (b.outMode === "Other" && !b.outModeOther) return fail(res, 400, "Please describe the onward travel mode (Other).");
+  if (isReturn && b.returnMode === "Other" && !b.returnModeOther) return fail(res, 400, "Please describe the return travel mode (Other).");
 
   if (b.returnRequired === "Yes" && b.returnDate && b.returnDate < b.outDate) {
     return fail(res, 400, "Return date cannot be earlier than the onward date.");
@@ -172,15 +179,15 @@ router.post("/requests", async (req, res) => {
       eventDate: event?.date || null,
       eventCreatedAt: event?.createdAt || null,
       ...rules.eventLag(event?.createdAt, now),
-      // Late score + short notice: filled after "one month before departure".
-      ...rules.employeeNoticeScore(b.outDate, now),
+      // Late score + short notice, by the onward mode's notice rule.
+      ...rules.employeeNoticeScore(b.outDate, b.outTime, b.outMode, now),
       status: "Pending Manager Approval",
       createdBy: myEmail(req),
       activity: [{ by_name: req.user.name, by_email: myEmail(req), action: "created", message: "Travel request submitted" }],
     });
 
     notify(mails.sendSubmittedToManager, doc.toObject());
-    // Less than a month's notice: escalated against whoever filled the form,
+    // Less notice than the mode needs: escalated against whoever filled the form,
     // on the HR-Forms dashboard only. The hourly cron retries on failure.
     if (doc.shortNotice) {
       reportTravelEscalation(doc, req.user.name).catch((err) =>

@@ -25,6 +25,9 @@ async function reportTicketEscalation(ticket) {
       raisedAt: ticket.createdAt,
       raisedByEmail: ticket.raised_by_email,
       raisedByName: ticket.raised_by_name,
+      // Why less than 24 hours' notice was given, when the raiser said
+      // (e.g. HR-Forms Joining Kit for a last-minute joining). '' otherwise.
+      shortNoticeReason: ticket.short_notice_reason || "",
       // The escalation is raised by the ticket admin (admin@ — HR-Forms
       // resolves it to whoever holds that mailbox now, e.g. Ranjeet).
       adminEmail: MAIL.ADMIN[0],

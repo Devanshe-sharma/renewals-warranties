@@ -4,8 +4,24 @@
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
-// Minimum notice before departure, so the Admin has time to arrange tickets.
-const MIN_NOTICE_HOURS = { Normal: 48, Tatkal: 24 };
+// Notice the employee must give before departure, by onward mode. A request
+// with less notice still goes through, but is scored -1 per day late and
+// escalated on the HR-Forms dashboard. Modes not listed (Own Vehicle, Other)
+// have no notice rule: no score, no escalation. "Hired Cab" is the old name
+// of Hired Car, on requests raised before Dec 2026.
+const NOTICE_RULES = {
+  Flight: { months: 1 },
+  Train: { months: 1 },
+  Bus: { months: 1 },
+  'Company Car': { hours: 24 },
+  'Hired Car': { hours: 12 },
+  'Hired Cab': { hours: 12 },
+};
+
+const noticeRuleFor = (mode) => NOTICE_RULES[mode] || null;
+
+const noticeRuleLabel = (rule) =>
+  !rule ? '' : rule.months ? '1 month before departure' : `${rule.hours} hours before departure`;
 
 // Admin gets 2 days from manager approval to book.
 const ADMIN_BOOKING_WINDOW_HOURS = 48;
@@ -37,14 +53,10 @@ function departureAt(outDate, outTime) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function noticeError(departure, bookingType, now = new Date()) {
-  if (!departure) return 'Departure date is required';
-  const need = MIN_NOTICE_HOURS[bookingType] ?? MIN_NOTICE_HOURS.Normal;
-  const hours = (departure.getTime() - now.getTime()) / HOUR;
-  if (hours >= need) return '';
-  return bookingType === 'Tatkal'
-    ? 'Tatkal requests must be raised at least 24 hours before departure.'
-    : 'Travel requests must be raised at least 2 days before departure so Admin can arrange tickets. For Tatkal, at least 24 hours.';
+// Only a departure day in the past is refused; short notice is scored instead.
+function noticeError(outDate, now = new Date()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(outDate || '')) return 'Departure date is required';
+  return outDate < istYmd(now) ? 'The departure date cannot be in the past.' : '';
 }
 
 function eventLag(eventCreatedAt, requestedAt = new Date()) {
@@ -52,12 +64,17 @@ function eventLag(eventCreatedAt, requestedAt = new Date()) {
   return { eventLagDays: Math.max(0, Math.floor((requestedAt - new Date(eventCreatedAt)) / DAY)) };
 }
 
-// Employee notice: travel must be requested at least one calendar month
-// before departure — departure 14 Jan → by 14 Dec. Each day after that is
-// -1 (filled 18 Dec → -4). Such a request is "short notice": escalated
-// against whoever filled it in HR-Forms, and the Admin isn't scored on it.
-// Calendar days in IST. A month-end that doesn't exist one month earlier
-// falls back to that month's last day (31 Mar → 28/29 Feb).
+// Employee notice, by onward mode (NOTICE_RULES):
+//  - Flight / Train / Bus: by one calendar month before departure —
+//    departure 14 Jan → by 14 Dec; each calendar day after that is -1
+//    (filled 18 Dec → -4). Calendar days in IST. A month-end that doesn't
+//    exist one month earlier falls back to that month's last day
+//    (31 Mar → 28/29 Feb). noticeDeadline is "YYYY-MM-DD".
+//  - Company Car 24 h / Hired Car 12 h: by that many hours before the start
+//    of the departure slot; -1 per started day after that (6 hours late →
+//    -1). noticeDeadline is the full ISO instant.
+// A late request is "short notice": escalated against whoever filled it in
+// HR-Forms, and the Admin isn't scored on it.
 const istYmd = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const ymdDay = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / DAY;
 
@@ -68,11 +85,25 @@ function noticeDeadline(outDate) {
   return new Date(Date.UTC(y, m - 2, Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
 
-function employeeNoticeScore(outDate, submittedAt = new Date()) {
-  const deadline = noticeDeadline(outDate);
-  if (!deadline) return { noticeDeadline: '', noticeLateDays: 0, employeeScore: 0, shortNotice: false };
-  const late = Math.max(0, ymdDay(istYmd(submittedAt)) - ymdDay(deadline));
-  return { noticeDeadline: deadline, noticeLateDays: late, employeeScore: -late, shortNotice: late > 0 };
+function employeeNoticeScore(outDate, outTime, outMode, submittedAt = new Date()) {
+  const none = { noticeDeadline: '', noticeRule: '', noticeLateDays: 0, employeeScore: 0, shortNotice: false };
+  const rule = noticeRuleFor(outMode);
+  if (!rule) return none;
+  let deadline = '';
+  let late = 0;
+  if (rule.months) {
+    deadline = noticeDeadline(outDate);
+    if (!deadline) return none;
+    late = Math.max(0, ymdDay(istYmd(submittedAt)) - ymdDay(deadline));
+  } else {
+    const dep = departureAt(outDate, outTime);
+    if (!dep) return none;
+    const due = new Date(dep.getTime() - rule.hours * HOUR);
+    deadline = due.toISOString();
+    const ms = new Date(submittedAt) - due;
+    late = ms > 0 ? Math.ceil(ms / DAY) : 0;
+  }
+  return { noticeDeadline: deadline, noticeRule: noticeRuleLabel(rule), noticeLateDays: late, employeeScore: -late, shortNotice: late > 0 };
 }
 
 // Full days (rounded up) past the due time; 0 if on time. On a short-notice
@@ -93,7 +124,9 @@ function describeLag(days) {
 module.exports = {
   HOUR,
   DAY,
-  MIN_NOTICE_HOURS,
+  NOTICE_RULES,
+  noticeRuleFor,
+  noticeRuleLabel,
   ADMIN_BOOKING_WINDOW_HOURS,
   EVENT_GRACE_DAYS,
   MANAGER_REMINDER_HOURS,

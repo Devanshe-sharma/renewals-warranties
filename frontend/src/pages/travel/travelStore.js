@@ -27,8 +27,23 @@ export function errorMessage({ status, data }, fallback = "Something went wrong"
 }
 
 // Must match backend/utils/travel/travelRules.js.
-export const MIN_NOTICE_HOURS = { Normal: 48, Tatkal: 24 };
 export const EVENT_GRACE_DAYS = 2;
+
+// Notice needed before departure, by onward mode. Less notice is allowed but
+// scored -1 per day late and escalated. Own Vehicle / Other: no rule.
+export const NOTICE_RULES = {
+  Flight: { months: 1 },
+  Train: { months: 1 },
+  Bus: { months: 1 },
+  "Company Car": { hours: 24 },
+  "Hired Car": { hours: 12 },
+  "Hired Cab": { hours: 12 }, // old name of Hired Car
+};
+export const noticeRuleLabel = (rule) =>
+  !rule ? "" : rule.months ? "1 month before departure" : `${rule.hours} hours before departure`;
+
+// "Other" shows what was typed: "Other (Auto rickshaw)".
+export const modeText = (mode, other) => (mode === "Other" && other ? `Other (${other})` : mode);
 
 export const SLOT_START_HOUR = {
   "Early Morning (12 AM – 6 AM)": 0,
@@ -50,9 +65,11 @@ export function eventLag(eventCreatedAt, at = new Date()) {
   return { days: Math.max(0, Math.floor((at - new Date(eventCreatedAt)) / 86400000)) };
 }
 
-// Travel must be requested by one calendar month before departure
-// (departure 14 Jan → by 14 Dec); -1 per day after that. Mirrors
-// employeeNoticeScore in backend/utils/travel/travelRules.js.
+// Flight / Train / Bus must be requested by one calendar month before
+// departure (departure 14 Jan → by 14 Dec), -1 per calendar day after that;
+// Company Car / Hired Car by 24 / 12 hours before the departure slot, -1 per
+// started day after that. Mirrors employeeNoticeScore in
+// backend/utils/travel/travelRules.js.
 const DAY_MS = 86400000;
 const istYmd = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const ymdDay = (ymd) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / DAY_MS;
@@ -62,12 +79,27 @@ export function noticeDeadline(outDate) {
   const lastDay = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
   return new Date(Date.UTC(y, m - 2, Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
-export function noticeScore(outDate, at = new Date()) {
-  const deadline = noticeDeadline(outDate);
-  if (!deadline) return null;
-  const late = Math.max(0, ymdDay(istYmd(at)) - ymdDay(deadline));
-  return { deadline, late, score: -late };
+// null when the mode has no notice rule or the date isn't picked yet.
+export function noticeScore(outDate, outTime, outMode, at = new Date()) {
+  const rule = NOTICE_RULES[outMode];
+  if (!rule) return null;
+  const label = noticeRuleLabel(rule);
+  if (rule.months) {
+    const deadline = noticeDeadline(outDate);
+    if (!deadline) return null;
+    const late = Math.max(0, ymdDay(istYmd(at)) - ymdDay(deadline));
+    return { deadline, label, late, score: -late };
+  }
+  const dep = departureAt(outDate, outTime);
+  if (!dep) return null;
+  const due = new Date(dep.getTime() - rule.hours * 3600000);
+  const ms = at - due;
+  const late = ms > 0 ? Math.ceil(ms / DAY_MS) : 0;
+  return { deadline: due.toISOString(), label, late, score: -late };
 }
+
+// A notice deadline: a "YYYY-MM-DD" day (month rule) or an instant (hour rule).
+export const fmtDue = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? fmtDate(d) : fmtDateTime(d));
 
 export const fmtDate = (d) => {
   if (!d) return "—";

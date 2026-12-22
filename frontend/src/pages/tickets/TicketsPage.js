@@ -514,6 +514,14 @@ function TicketDetail({ ticket, isAdmin, onCloseRequest, updateStatus, setUpdate
       </div>
       <h3 style={titleStyle}>{ticket.title}</h3>
       <div style={descriptionBox}>{ticket.description}</div>
+      {/* Set on tickets raised by HR-Forms (e.g. Joining Kit) with less than
+          24 hours' notice — why the notice was short. */}
+      {ticket.short_notice_reason && (
+        <div style={{ ...descriptionBox, background: "#FFFBEB", border: "1px solid #FDE68A" }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: "#92400E", marginBottom: 4 }}>Short notice reason</div>
+          {ticket.short_notice_reason}
+        </div>
+      )}
 
       {/* Details: small label above each value, so they scan easily. */}
       <div style={detailGrid}>

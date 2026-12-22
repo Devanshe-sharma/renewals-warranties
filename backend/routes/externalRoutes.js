@@ -1,27 +1,34 @@
-// Read-only, API-key endpoints for other systems (dashboards, Sheets, other
-// apps) — no login session. Header:  x-api-key: <EXTERNAL_SCORES_API_KEY>
+// API-key endpoints for other systems (dashboards, Sheets, other apps) — no
+// login session. Each route names the env var holding its key; header:
+// x-api-key: <key>
 //
-//   GET /api/external/renewal-scores
-//   GET /api/external/ticket-scores
+//   GET  /api/external/renewal-scores   read-only  EXTERNAL_SCORES_API_KEY
+//   GET  /api/external/ticket-scores    read-only  EXTERNAL_SCORES_API_KEY
+//   POST /api/external/tickets          creates    EXTERNAL_TICKET_CREATE_API_KEY
 //
-// Both return the same scores the app shows (renewal dashboard Score column,
-// Tickets page Status & Score). See the comment on each route for filters.
+// The score routes return the same scores the app shows (renewal dashboard
+// Score column, Tickets page Status & Score). See the comment on each route.
 const express = require("express");
 const router = express.Router();
 
 const Newrenewal = require("../models/Newrenewal");
 const Ticket = require("../models/Ticket");
+const User = require("../models/User");
 const { renewalScore } = require("../utils/renewalScore");
 const { ticketScore } = require("../utils/ticketScore");
 const { getOffDays } = require("../utils/workCalendar");
+const { createTicket, priorityForPlan, istTime, lower, EMAIL_RE } = require("../utils/createTicket");
 
-router.use((req, res, next) => {
-  const expected = process.env.EXTERNAL_SCORES_API_KEY;
+// Separate keys so the read-only scores key can't create tickets.
+const requireKey = (envName) => (req, res, next) => {
+  const expected = process.env[envName];
   if (!expected || req.get("x-api-key") !== expected) {
     return res.status(401).json({ success: false, error: "Invalid or missing API key" });
   }
   next();
-});
+};
+const scoresKey = requireKey("EXTERNAL_SCORES_API_KEY");
+const ticketCreateKey = requireKey("EXTERNAL_TICKET_CREATE_API_KEY");
 
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -35,7 +42,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 //     data: [{ item_id, item_name, category, subcategory, vendor, renewer, renewer_email,
 //              user, department, start_date, end_date, reminder2_date, archived,
 //              status, days_overdue, score }] }
-router.get("/renewal-scores", async (req, res) => {
+router.get("/renewal-scores", scoresKey, async (req, res) => {
   try {
     const include = String(req.query.include || "active");
     const filter = include === "all" ? {} : include === "archived" ? { is_closed: true } : { is_closed: { $ne: true } };
@@ -106,7 +113,7 @@ router.get("/renewal-scores", async (req, res) => {
 // → { success, as_of, summary: { tickets, open, overdue, closed_in_time, closed_late, total_score },
 //     data: [{ ticket_id, title, priority, status, label, score, raised_by, raised_by_email,
 //              raised_by_designation, assigned_to, raised_at, action_needed_by, done_at, cc }] }
-router.get("/ticket-scores", async (req, res) => {
+router.get("/ticket-scores", scoresKey, async (req, res) => {
   try {
     const filter = {};
     const { from, to } = req.query;
@@ -163,6 +170,91 @@ router.get("/ticket-scores", async (req, res) => {
       },
       data,
     });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/external/tickets — another system raises an Admin ticket, e.g.
+// HR-Forms's Joining Kit ticket during onboarding. Same as a ticket raised
+// in the portal (number, mail thread, short-notice escalation), except the
+// priority is picked from the notice given and the category is General.
+//   body: { sourceRef,          required — idempotency key, e.g. "hr-onboarding:<id>:joining-kit"
+//           title, description, required
+//           planAt,             required — ISO instant, Action Needed By (must be in the future)
+//           raisedByEmail,      required — the person raising it (gets the mails as requester)
+//           raisedByName,       optional — defaults to the portal user's name / the email
+//           cc,                 optional — array or comma-separated emails
+//           shortNoticeReason } optional — why less than 24 hours' notice
+// → 201 { success, created: true,  data: { _id, ticket_id, priority, status, short_notice, plan_date, source_ref } }
+// → 200 { success, created: false, data: … }   a ticket with this sourceRef already exists
+const summary = (t) => ({
+  _id: t._id,
+  ticket_id: t.ticket_id,
+  priority: t.priority,
+  status: t.status,
+  short_notice: !!t.short_notice,
+  short_notice_reason: t.short_notice_reason || "",
+  plan_date: t.plan_date,
+  source_ref: t.source_ref,
+});
+
+router.post("/tickets", ticketCreateKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const sourceRef = String(b.sourceRef || "").trim().slice(0, 200);
+    const title = String(b.title || "").trim();
+    const description = String(b.description || "").trim();
+    const raisedByEmail = lower(b.raisedByEmail);
+    if (!sourceRef || !title || !description) {
+      return res.status(400).json({ success: false, error: "sourceRef, title and description are required" });
+    }
+    if (!EMAIL_RE.test(raisedByEmail)) {
+      return res.status(400).json({ success: false, error: "raisedByEmail must be a valid email" });
+    }
+
+    const existing = await Ticket.findOne({ source_ref: sourceRef });
+    if (existing) return res.json({ success: true, created: false, data: summary(existing) });
+
+    const planAt = b.planAt ? new Date(b.planAt) : null;
+    if (!planAt || Number.isNaN(planAt.getTime())) {
+      return res.status(400).json({ success: false, error: "planAt must be an ISO date-time" });
+    }
+    if (planAt <= new Date()) {
+      return res.status(400).json({ success: false, error: "planAt must be in the future" });
+    }
+
+    // Link it to the raiser's portal account when they have one, so it shows
+    // under their own tickets; otherwise mark it as raised by the system.
+    const user = await User.findOne({ email: raisedByEmail }).lean().catch(() => null);
+    const name = String(b.raisedByName || "").trim() || user?.name || raisedByEmail;
+
+    let ticket;
+    try {
+      ticket = await createTicket({
+        title,
+        description,
+        priority: priorityForPlan(planAt),
+        category: "General",
+        planAt,
+        planTime: istTime(planAt),
+        cc: b.cc,
+        sourceRef,
+        shortNoticeReason: b.shortNoticeReason,
+        raiser: { id: user ? String(user._id) : "hr-forms", name, email: raisedByEmail, role: user?.role || "user" },
+        activityMessage: "Ticket raised automatically (HR-Forms)",
+      });
+    } catch (err) {
+      // Two calls with the same sourceRef at once: the unique index stops
+      // the second — hand back the first.
+      if (err?.code === 11000 && /source_ref/.test(err.message || "")) {
+        const dup = await Ticket.findOne({ source_ref: sourceRef });
+        if (dup) return res.json({ success: true, created: false, data: summary(dup) });
+      }
+      throw err;
+    }
+
+    res.status(201).json({ success: true, created: true, data: summary(ticket) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

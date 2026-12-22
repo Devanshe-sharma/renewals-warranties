@@ -3,11 +3,11 @@ import { Autocomplete, TextField } from "@mui/material";
 import { UserContext } from "../../context/UserContext";
 import Navbar, { NavbarButton } from "../../components/navbar";
 import {
-  travelApi, errorMessage, departureAt, eventLag, noticeScore, fmtDate, fmtDateTime, MIN_NOTICE_HOURS,
+  travelApi, errorMessage, eventLag, noticeScore, fmtDate, fmtDateTime, fmtDue, NOTICE_RULES, noticeRuleLabel,
 } from "./travelStore";
 
 const DEPARTMENTS = ["Admin", "Engineering", "Production", "Sales", "HR", "Accounts", "IT", "Management"];
-const MODES = ["Flight", "Train", "Bus", "Company Car", "Hired Cab", "Own Vehicle", "Multiple Modes", "Other"];
+const MODES = ["Flight", "Train", "Bus", "Company Car", "Hired Car", "Own Vehicle", "Other"];
 // Category A: every mode, no approval question. Everyone else: planned trips
 // can't go by flight; unplanned trips may, but must say whether it's approved.
 const isTopManagement = (f) => f.category === "Category A";
@@ -101,12 +101,14 @@ const blankForm = () => ({
   outDate: "",
   outTime: "",
   outMode: "Train",
+  outModeOther: "",
   returnRequired: "Yes",
   returnFrom: "",
   returnTo: "",
   returnDate: "",
   returnTime: "",
   returnMode: "Train",
+  returnModeOther: "",
   hotel: "Yes",
   hotelAddress: "",
   checkin: "",
@@ -138,10 +140,12 @@ const employeeFields = (emp, form, employees = []) => {
   };
 };
 
-// Earliest departure date the date picker offers for a booking type.
-const minDepartureDate = (bookingType) => {
-  const d = new Date(Date.now() + (MIN_NOTICE_HOURS[bookingType] || 48) * 3600000);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+// Notice hint under the Onward Mode picker.
+const modeNoticeHint = (mode) => {
+  const rule = NOTICE_RULES[mode];
+  return rule
+    ? `${mode}: request at least ${noticeRuleLabel(rule)}. Less notice is scored −1 per day late and escalated.`
+    : `${mode}: no notice rule — no late score or escalation.`;
 };
 
 const s = {
@@ -310,7 +314,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
   const selectedManager = employees.find((e) => e.email && e.email === form.managerEmail) || null;
   const selectedEvent = events.find((e) => e.id === form.eventId) || null;
   const lag = selectedEvent ? eventLag(selectedEvent.createdAt) : null;
-  const notice = noticeScore(form.outDate);
+  const notice = noticeScore(form.outDate, form.outTime, form.outMode);
 
   const input = (k, type = "text", extra = {}) => (
     <input style={s.input} type={type} value={form[k]} onChange={set(k)} {...extra} />
@@ -386,6 +390,8 @@ export default function TravelRequestForm({ onSave, onCancel }) {
       ["estimate", "Estimated Total Travel Cost"],
     ];
     if (askApproval) required.push(["unplannedApproved", "Is this approved?"]);
+    if (form.outMode === "Other") required.push(["outModeOther", "Onward Mode (Other)"]);
+    if (returnOn && form.returnMode === "Other") required.push(["returnModeOther", "Return Mode (Other)"]);
     if (form.pettyCash === "Yes") required.push(["pettyCashAmount", "Petty Cash Amount"]);
     const missing = required.filter(([k]) => !String(form[k]).trim()).map(([, l]) => l);
     if (missing.length) {
@@ -401,16 +407,9 @@ export default function TravelRequestForm({ onSave, onCancel }) {
       return;
     }
 
-    // Admin needs 2 days to arrange tickets (24h for Tatkal). The backend
-    // enforces this too.
-    const dep = departureAt(form.outDate, form.outTime);
-    const needHours = MIN_NOTICE_HOURS[form.bookingType] || 48;
-    if (!dep || dep.getTime() - Date.now() < needHours * 3600000) {
-      setError(
-        form.bookingType === "Tatkal"
-          ? "Tatkal requests must be raised at least 24 hours before departure."
-          : "Travel requests must be raised at least 2 days before departure so Admin can arrange tickets. For a Tatkal booking, choose Booking Type “Tatkal” (minimum 24 hours)."
-      );
+    // Short notice is allowed (scored + escalated); only a past day is not.
+    if (form.outDate < todayISO()) {
+      setError("The departure date cannot be in the past.");
       return;
     }
 
@@ -563,21 +562,20 @@ export default function TravelRequestForm({ onSave, onCancel }) {
             )}
             <Field label="Origin *">{input("from")}</Field>
             <Field label="Destination *">{input("to")}</Field>
-            <Field label="Booking Type *">
-              {select("bookingType", ["Normal", "Tatkal"])}
-              <span style={{ fontSize: 11, color: "#6b7280" }}>
-                {form.bookingType === "Tatkal"
-                  ? "Tatkal: raise at least 24 hours before departure."
-                  : "Raise at least 2 days before departure so Admin can arrange tickets."}
-              </span>
-            </Field>
-            <Field label="Departure Date *">{input("outDate", "date", { min: minDepartureDate(form.bookingType) })}</Field>
+            <Field label="Booking Type *">{select("bookingType", ["Normal", "Tatkal"])}</Field>
+            <Field label="Departure Date *">{input("outDate", "date", { min: todayISO() })}</Field>
             <Field label="Departure Time Slot">{select("outTime", TIME_SLOTS, { placeholder: "Select time slot" })}</Field>
-            <Field label="Onward Mode">{select("outMode", modes)}</Field>
+            <Field label="Onward Mode">
+              {select("outMode", modes)}
+              <span style={{ fontSize: 11, color: "#6b7280" }}>{modeNoticeHint(form.outMode)}</span>
+            </Field>
+            {form.outMode === "Other" && (
+              <Field label="Onward Mode (Other) *">{input("outModeOther", "text", { placeholder: "e.g. Auto rickshaw, ferry", maxLength: 100 })}</Field>
+            )}
           </div>
           {notice && (
             <div style={{ ...(notice.late > 0 ? s.warn : s.note), marginTop: 10 }}>
-              Travel should be requested by <b>{fmtDate(notice.deadline)}</b> (1 month before departure).{" "}
+              Travel should be requested by <b>{fmtDue(notice.deadline)}</b> ({notice.label}).{" "}
               {notice.late > 0
                 ? <>This request is <b>{notice.late} day{notice.late === 1 ? "" : "s"} late</b> — late score <b>{notice.score}</b>, and it will be escalated. Your manager will see this.</>
                 : <>On time — no late score.</>}
@@ -596,6 +594,9 @@ export default function TravelRequestForm({ onSave, onCancel }) {
                 <Field label="Return Date">{input("returnDate", "date", { min: form.outDate || undefined })}</Field>
                 <Field label="Return Time Slot">{select("returnTime", TIME_SLOTS, { placeholder: "Select time slot" })}</Field>
                 <Field label="Return Mode">{select("returnMode", modes)}</Field>
+                {form.returnMode === "Other" && (
+                  <Field label="Return Mode (Other) *">{input("returnModeOther", "text", { placeholder: "e.g. Auto rickshaw, ferry", maxLength: 100 })}</Field>
+                )}
               </>
             )}
           </div>

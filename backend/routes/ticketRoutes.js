@@ -3,10 +3,18 @@ const router = express.Router();
 
 const Ticket = require("../models/Ticket");
 const { getHrEmployees } = require("../utils/hrEmployees");
-const { reportTicketEscalation } = require("../utils/hrTicketEscalation");
 const sendTicketMail = require("../utils/mailer/services/sendTicketMail");
 const { getOffDays } = require("../utils/workCalendar");
-const { workingHoursBetween } = require("../utils/ticketScore");
+const {
+  createTicket,
+  minPlanDate,
+  normalizeCc,
+  hrLookup,
+  lower,
+  EMAIL_RE,
+  TIME_RE,
+  TICKET_ADMIN_EMAIL,
+} = require("../utils/createTicket");
 
 // Statuses the assignee can set from the Status + Remark thread.
 const SETTABLE_STATUSES = ["Open", "In Progress", "Closed"];
@@ -18,7 +26,7 @@ const DONE_STATUSES = ["Resolved", "Closed"];
 //  - the portal admin (dev owner of this app)
 //  - anyone HR-Forms reports as Admin or Management
 // Everyone else sees the tickets they raised or are kept in CC on.
-const TICKET_ADMIN_EMAIL = "admin@briskolive.com";
+// (TICKET_ADMIN_EMAIL comes from utils/createTicket.js.)
 const PORTAL_ADMIN_EMAIL = "software.developer@briskolive.com";
 const FULL_ACCESS_ROLES = ["admin", "management"];
 
@@ -27,57 +35,16 @@ const isTicketAdmin = (req) =>
   req.user.email === PORTAL_ADMIN_EMAIL ||
   FULL_ACCESS_ROLES.includes(req.user.role);
 
-const lower = (e) => String(e || "").trim().toLowerCase();
-
 const isRaiser = (req, ticket) => ticket.raised_by_id === req.user.id;
 const isCcd = (req, ticket) => (ticket.cc || []).map(lower).includes(lower(req.user.email));
 
 // "In the chain": the assignee side, the requester, and anyone kept in CC.
 const inChain = (req, ticket) => isTicketAdmin(req) || isRaiser(req, ticket) || isCcd(req, ticket);
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-// Earliest Action Needed By date per priority — Critical can be today,
-// Medium needs 2+ days out, Low needs 4+ days out. Enforced here (not just
-// via the form's <input min>, which a client can bypass).
-const MIN_PLAN_DAYS_BY_PRIORITY = { Critical: 0, Medium: 2, Low: 4 };
-
-// A ticket raised with less than this much notice before its Action Needed
-// By date/time is escalated on the HR-Forms dashboard. Working hours only:
-// the admin's week-offs, holidays and leave days don't count.
-const ESCALATION_NOTICE_HOURS = 24;
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-// Ticket categories. Stationery requests are never escalated for short
-// notice, whatever their priority or Action Needed By time.
-const CATEGORIES = ["General", "Stationery"];
-const NO_ESCALATION_CATEGORIES = ["Stationery"];
-
-function minPlanDate(priority) {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + (MIN_PLAN_DAYS_BY_PRIORITY[priority] ?? 0));
-  return d;
-}
-
-// Accepts either an array or a comma-separated string from the form,
-// trims, lowercases, drops anything that isn't a valid-looking address,
-// and dedupes.
-function normalizeCc(cc) {
-  const list = Array.isArray(cc) ? cc : String(cc || "").split(",");
-  return [...new Set(list.map(lower).filter((e) => EMAIL_RE.test(e)))];
-}
-
-// Name/designation from the HR-Forms onboarding registry; never throws —
-// a ticket still works without a designation if HR-Forms is down.
-async function hrLookup(email) {
-  try {
-    const employees = await getHrEmployees();
-    return employees.find((e) => e.email === lower(email)) || null;
-  } catch {
-    return null;
-  }
-}
+// Earliest Action Needed By per priority (minPlanDate), the short-notice
+// rule, categories, CC normalising and the HR designation lookup live in
+// utils/createTicket.js, shared with POST /api/external/tickets. The
+// priority minimum is enforced here, not just via the form's <input min>.
 
 // Uploaded files are stored as a site-relative path; emails need a full URL.
 const absoluteUrl = (req, path) => (path ? `${req.protocol}://${req.get("host")}${path}` : "");
@@ -189,13 +156,11 @@ router.get("/:id", async (req, res) => {
 //
 router.post("/", async (req, res) => {
   try {
-    const { title, description, priority, category: rawCategory, attachment_link, attachment_file_url, attachment_file_name, plan_date, plan_time, cc } = req.body;
+    const { title, description, priority, category, attachment_link, attachment_file_url, attachment_file_name, plan_date, plan_time, cc } = req.body;
 
     if (!title?.trim() || !description?.trim()) {
       return res.status(400).json({ success: false, message: "Title and description are required" });
     }
-
-    const category = CATEGORIES.includes(rawCategory) ? rawCategory : "General";
 
     // Action Needed By — required. The form sends plan_date as the combined
     // date + time instant, plus the "HH:MM" it was built from.
@@ -221,58 +186,20 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const offDays = new Set(await getOffDays());
-    const shortNotice =
-      !NO_ESCALATION_CATEGORIES.includes(category) &&
-      workingHoursBetween(now, planAt, offDays) < ESCALATION_NOTICE_HOURS;
-
-    const [raiserHr, assigneeHr] = await Promise.all([
-      hrLookup(req.user.email),
-      hrLookup(TICKET_ADMIN_EMAIL),
-    ]);
-
-    const ticket = await Ticket.create({
-      title: title.trim(),
-      description: description.trim(),
+    const ticket = await createTicket({
+      title,
+      description,
       priority,
       category,
-      attachment_link: attachment_link || "",
-      attachment_file_url: attachment_file_url || "",
-      attachment_file_name: attachment_file_url ? String(attachment_file_name || "").trim().slice(0, 200) : "",
-      plan_date: planAt,
-      plan_time,
-      short_notice: shortNotice,
-      cc: normalizeCc(cc),
-      raised_by_id: req.user.id,
-      raised_by_name: req.user.name,
-      raised_by_email: req.user.email,
-      raised_by_role: req.user.role,
-      raised_by_designation: raiserHr?.designation || "",
-      assigned_to_name: assigneeHr?.name || "Admin",
-      assigned_to_designation: assigneeHr?.designation || "",
-      activity: [
-        {
-          author_id: req.user.id,
-          author_name: req.user.name,
-          action: "created",
-          message: "Ticket raised",
-        },
-      ],
+      attachment_link,
+      attachment_file_url,
+      attachment_file_name,
+      planAt,
+      planTime: plan_time,
+      cc,
+      raiser: { id: req.user.id, name: req.user.name, email: req.user.email, role: req.user.role },
+      absoluteUrl: (path) => absoluteUrl(req, path),
     });
-
-    // Short-notice tickets are escalated on the HR-Forms dashboard only.
-    // Fire-and-forget: the hourly cron retries if HR-Forms is unreachable.
-    if (shortNotice) {
-      reportTicketEscalation(ticket).catch((err) =>
-        console.error(`HR escalation for ${ticket.ticket_id} failed:`, err.message)
-      );
-    }
-
-    sendTicketMail(ticket, {
-      kind: "new",
-      actorEmail: req.user.email,
-      attachmentUrl: absoluteUrl(req, ticket.attachment_file_url),
-    }).catch((err) => console.error("Ticket created mail failed:", err));
 
     res.json({ success: true, data: ticket });
   } catch (err) {

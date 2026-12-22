@@ -36,10 +36,16 @@ function travellers(t) {
   return esc([t.employee, ...others].join(", "));
 }
 
+// "Other" shows what was typed: "Other (Auto rickshaw)".
+const modeText = (mode, other) => (mode === "Other" && other ? `Other (${other})` : mode);
+
 // "Due by Mon 14 Dec (1 month before departure) — 4 days late, score -4".
+// Hour rules (Company Car / Hired Car) show the time too. Requests from before
+// noticeRule existed were all 1 month.
 function noticeText(t) {
   if (!t.noticeDeadline) return "";
-  const due = `Due by ${esc(day(t.noticeDeadline))} (1 month before departure)`;
+  const when = /^\d{4}-\d{2}-\d{2}$/.test(t.noticeDeadline) ? day(t.noticeDeadline) : fmtWhen(t.noticeDeadline);
+  const due = `Due by ${esc(when)} (${esc(t.noticeRule || "1 month before departure")})`;
   if (!(t.noticeLateDays > 0)) return `${due} — on time`;
   const n = t.noticeLateDays;
   return `${due} — <span style="color:${C.late}; font-weight:500;">${n} day${n === 1 ? "" : "s"} late, score ${t.employeeScore}</span>`;
@@ -51,8 +57,8 @@ function tripRows(t) {
     ["Travellers", travellers(t)],
     ["Department", esc([t.dept, t.category].filter(Boolean).join(" · "))],
     ["Purpose", multiline(t.purpose)],
-    ["Onward", esc(leg(t.outDate, t.outTime, t.outMode))],
-    ["Return", t.returnRequired === "Yes" ? esc(leg(t.returnDate, t.returnTime, t.returnMode)) : "Not required"],
+    ["Onward", esc(leg(t.outDate, t.outTime, modeText(t.outMode, t.outModeOther)))],
+    ["Return", t.returnRequired === "Yes" ? esc(leg(t.returnDate, t.returnTime, modeText(t.returnMode, t.returnModeOther))) : "Not required"],
     ["Hotel", t.hotel === "Yes" ? esc([t.hotelAddress, [day(t.checkin), day(t.checkout)].filter(Boolean).join(" – ")].filter(Boolean).join(" · ")) : "Not required"],
     ["Booking", esc([t.journeyType, t.unplannedApproved && `approved by ${t.unplannedApproved}`, t.bookingType].filter(Boolean).join(" · "))],
     ["Estimate", esc(money(t.estimate) + (t.pettyCash === "Yes" ? ` · petty cash ${money(t.pettyCashAmount)}` : ""))],
@@ -149,7 +155,7 @@ const KINDS = {
     const late = t.adminDelayDays > 0;
     const by = t.adminActionBy || "Admin";
     const delayText = late
-      ? `Booked ${t.adminDelayDays} day(s) after the 2-day window — ${t.shortNotice ? "submitted less than a month before departure, so Admin is not scored" : `Admin score ${t.adminScore}`}.`
+      ? `Booked ${t.adminDelayDays} day(s) after the 2-day window — ${t.shortNotice ? "submitted at short notice, so Admin is not scored" : `Admin score ${t.adminScore}`}.`
       : "";
     const files = (t.bookingAttachments || []).length;
     return {

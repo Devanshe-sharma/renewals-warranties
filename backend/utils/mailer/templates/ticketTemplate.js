@@ -110,6 +110,7 @@ function newTicket(ticket, { attachmentUrl, portalUrl, now, top }) {
     section(rows([
       ["Assigned to", ticket.assigned_to_name ? who(ticket.assigned_to_name, ticket.assigned_to_designation) : ""],
       ["Details", multiline(ticket.description)],
+      ["Short notice reason", ticket.short_notice_reason ? multiline(ticket.short_notice_reason) : ""],
       ["Attachment", attachment ? `<a href="${esc(attachment)}" target="_blank" style="color:${C.oliveText};">${esc(attachmentText)}</a>` : ""],
     ])),
   ].join("");

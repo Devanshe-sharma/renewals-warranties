@@ -105,6 +105,15 @@ const TicketSchema = new mongoose.Schema(
     short_notice: { type: Boolean, default: false },
     hr_escalated_at: { type: Date, default: null },
     hr_escalation_case: { type: String, default: '' },
+    // Why less than 24 hours' notice was given — set by tickets raised by
+    // another system (e.g. HR-Forms Joining Kit for a last-minute joining).
+    // Shown under the description and sent with the HR escalation.
+    short_notice_reason: { type: String, default: '' },
+
+    // Idempotency key for tickets raised via POST /api/external/tickets
+    // (e.g. "hr-onboarding:<id>:joining-kit"): the same key never makes a
+    // second ticket. Absent on tickets raised in the portal.
+    source_ref: { type: String, default: undefined },
 
     // Set only by the admin via PUT /:id/manage — when it was actually done.
     done_date: { type: Date, default: null },
@@ -152,5 +161,6 @@ TicketSchema.index({ ticket_id: 1 });
 TicketSchema.index({ status: 1 });
 TicketSchema.index({ priority: 1 });
 TicketSchema.index({ raised_by_id: 1 });
+TicketSchema.index({ source_ref: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Ticket', TicketSchema);
