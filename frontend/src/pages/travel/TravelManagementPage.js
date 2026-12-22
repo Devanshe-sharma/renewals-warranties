@@ -3,11 +3,14 @@ import { useSearchParams } from "react-router-dom";
 import Navbar, { NavbarButton } from "../../components/navbar";
 import Modal from "../../components/Modal";
 import { UserContext } from "../../context/UserContext";
-import { API, travelApi, errorMessage, fmtDate, fmtDateTime } from "./travelStore";
+import { API, travelApi, errorMessage, fmtDate, fmtDateTime, fmtDue, modeText } from "./travelStore";
 import {
   StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
   matchesSearch, inDateRange, uniqueValues,
 } from "../../components/ListControls";
+
+// Requests from before per-mode notice rules (Dec 2026) were all 1 month.
+const ruleText = (t) => t.noticeRule || "1 month before departure";
 
 const STATUSES = ["Pending Manager Approval", "Rejected by Manager", "Pending Admin Booking", "Booked", "Cancelled by Admin"];
 
@@ -272,7 +275,7 @@ export default function TravelManagementPage({ onNew }) {
                           </div>
                         </td>
                         <td className="rw-col-md" data-label="Return" style={{ ...s.td, whiteSpace: "nowrap" }}>
-                          {t.returnRequired === "Yes" ? <div>{fmtDate(t.returnDate)}<div style={s.sub}>{t.returnMode}</div></div> : <span style={s.sub}>Not required</span>}
+                          {t.returnRequired === "Yes" ? <div>{fmtDate(t.returnDate)}<div style={s.sub}>{modeText(t.returnMode, t.returnModeOther)}</div></div> : <span style={s.sub}>Not required</span>}
                         </td>
                         <td className="rw-col-lg" data-label="Hotel" style={s.td}>
                           {t.hotel === "Yes" ? <div>{t.hotelAddress || "—"}<div style={s.sub}>{fmtDate(t.checkin)} – {fmtDate(t.checkout)}</div></div> : <span style={s.sub}>Not required</span>}
@@ -288,7 +291,7 @@ export default function TravelManagementPage({ onNew }) {
                         <td className="rw-col-md" data-label="Notice" style={s.td}>
                           <div>
                             <div style={{ whiteSpace: "nowrap" }}>{t.noticeLateDays > 0 ? `${t.noticeLateDays} day(s) late` : t.noticeDeadline ? "On time" : "—"}</div>
-                            {t.noticeDeadline && <div style={s.sub}>Due by {fmtDate(t.noticeDeadline)}</div>}
+                            {t.noticeDeadline && <div style={s.sub}>Due by {fmtDue(t.noticeDeadline)}</div>}
                             <div style={s.sub}>Score: <Score value={t.employeeScore} /></div>
                             {t.eventName && <div style={s.sub}>{t.eventName}</div>}
                           </div>
@@ -413,15 +416,15 @@ function DetailsModal({ t, action, onClose }) {
         <Section title="Journey">
           <F label="Journey type">{[t.journeyType, t.bookingType].filter(Boolean).join(" · ")}</F>
           <F label="Departure">{fmtDate(t.outDate)}{t.outTime ? ` · ${t.outTime}` : ""}</F>
-          <F label="Mode">{[t.outMode, t.railEntitlement].filter(Boolean).join(" · ")}</F>
+          <F label="Mode">{[modeText(t.outMode, t.outModeOther), t.railEntitlement].filter(Boolean).join(" · ")}</F>
           <F label="Return">
             {t.returnRequired === "Yes"
-              ? `${t.returnFrom || t.to} → ${t.returnTo || t.from} · ${fmtDate(t.returnDate)}${t.returnTime ? ` · ${t.returnTime}` : ""}${t.returnMode ? ` · ${t.returnMode}` : ""}`
+              ? `${t.returnFrom || t.to} → ${t.returnTo || t.from} · ${fmtDate(t.returnDate)}${t.returnTime ? ` · ${t.returnTime}` : ""}${t.returnMode ? ` · ${modeText(t.returnMode, t.returnModeOther)}` : ""}`
               : "Not required"}
           </F>
           {t.noticeDeadline && (
             <F label="Notice">
-              Due by {fmtDate(t.noticeDeadline)} ·{" "}
+              Due by {fmtDue(t.noticeDeadline)} ({ruleText(t)}) ·{" "}
               {t.noticeLateDays > 0
                 ? <span style={{ color: "#b91c1c" }}>{t.noticeLateDays} day(s) late · score {t.employeeScore}</span>
                 : "on time"}
@@ -554,7 +557,7 @@ function ActionModal({ action, token, onClose, onDone }) {
         </div>
         {t.noticeDeadline && (
           <div style={{ marginTop: 10, fontSize: 13, background: t.noticeLateDays > 0 ? "#fef2f2" : "#f0fdf4", borderRadius: 8, padding: "8px 12px" }}>
-            Should have been requested by <b>{fmtDate(t.noticeDeadline)}</b> (1 month before departure) · requested {fmtDateTime(t.createdAt)}
+            Should have been requested by <b>{fmtDue(t.noticeDeadline)}</b> ({ruleText(t)}) · requested {fmtDateTime(t.createdAt)}
             {t.noticeLateDays > 0 ? <> — <b>{t.noticeLateDays} day(s) late</b>, late score <b>{t.employeeScore}</b></> : " — on time"}
           </div>
         )}
@@ -657,7 +660,7 @@ function ScoresView({ scores, loading }) {
     <>
       {table(
         "Employee — late travel requests",
-        "−1 point for each day a travel request is raised after its event was created, beyond a 2-day grace period.",
+        "−1 point for each day a travel request is raised late: Flight, Train and Bus need 1 month's notice, Company Car 24 hours, Hired Car 12 hours. Own Vehicle and Other are not scored.",
         scores.employees,
         [["Employee", (r) => <>{r.name}<div style={s.sub}>{r.email}</div></>], ["Requests", (r) => r.requests], ["Late Requests", (r) => r.lateRequests], ["Score", (r) => <Score value={r.score} />]]
       )}
