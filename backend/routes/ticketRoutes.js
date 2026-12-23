@@ -25,7 +25,10 @@ const DONE_STATUSES = ["Resolved", "Closed"];
 //  - the fixed ticket-handling mailbox
 //  - the portal admin (dev owner of this app)
 //  - anyone HR-Forms reports as Admin or Management
-// Everyone else sees the tickets they raised or are kept in CC on.
+// Everyone else sees only the tickets they raised. CC is email-only: a CC'd
+// address gets the ticket's emails but can't open the ticket here — CC is
+// stored by mailbox, so whoever later holds that mailbox would otherwise
+// inherit every ticket ever CC'd to it.
 // (TICKET_ADMIN_EMAIL comes from utils/createTicket.js.)
 const PORTAL_ADMIN_EMAIL = "software.developer@briskolive.com";
 const FULL_ACCESS_ROLES = ["admin", "management"];
@@ -36,10 +39,9 @@ const isTicketAdmin = (req) =>
   FULL_ACCESS_ROLES.includes(req.user.role);
 
 const isRaiser = (req, ticket) => ticket.raised_by_id === req.user.id;
-const isCcd = (req, ticket) => (ticket.cc || []).map(lower).includes(lower(req.user.email));
 
-// "In the chain": the assignee side, the requester, and anyone kept in CC.
-const inChain = (req, ticket) => isTicketAdmin(req) || isRaiser(req, ticket) || isCcd(req, ticket);
+// "In the chain": the assignee side and the requester. Not CC (email-only).
+const inChain = (req, ticket) => isTicketAdmin(req) || isRaiser(req, ticket);
 
 // Earliest Action Needed By per priority (minPlanDate), the short-notice
 // rule, categories, CC normalising and the HR designation lookup live in
@@ -94,17 +96,15 @@ router.get("/employees", async (req, res) => {
 });
 
 //
-// GET ALL — admin sees everything; others see tickets they raised or are
-// CC'd on. ?mine=true limits anyone to the tickets they raised.
+// GET ALL — admin sees everything; others see only tickets they raised.
+// ?mine=true limits anyone to the tickets they raised.
 //
 router.get("/", async (req, res) => {
   try {
     let filter = {};
 
-    if (req.query.mine === "true") {
+    if (req.query.mine === "true" || !isTicketAdmin(req)) {
       filter.raised_by_id = req.user.id;
-    } else if (!isTicketAdmin(req)) {
-      filter.$or = [{ raised_by_id: req.user.id }, { cc: lower(req.user.email) }];
     }
 
     if (req.query.status) filter.status = req.query.status;
@@ -208,8 +208,8 @@ router.post("/", async (req, res) => {
 });
 
 //
-// ADD STATUS + REMARK — anyone in the chain (assignee/admin, requester,
-// anyone kept in CC), as many times as needed. Only the assignee side can
+// ADD STATUS + REMARK — anyone in the chain (assignee/admin, requester),
+// as many times as needed. Only the assignee side can
 // change the status; everyone else adds a remark. The assignee can also
 // add people to CC. Every update is emailed into the ticket's thread.
 //
