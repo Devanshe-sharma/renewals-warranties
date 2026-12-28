@@ -8,7 +8,7 @@ import MenuIcon from '@mui/icons-material/Menu';
 import { UserContext } from '../context/UserContext';
 import { useLayout } from '../context/LayoutContext';
 
-const drawerWidth = 200;
+const drawerWidth = 260; // Brisk Olive sidebar width (bo/bo.css --sidebar-width)
 
 const pageTitles = {
   '/': 'Dashboard',

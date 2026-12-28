@@ -157,9 +157,9 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
   };
 
   return (
-    <div style={{ padding: "clamp(16px, 5vw, 28px)" }}>
-      <h2 style={titleStyle}>Raise Ticket</h2>
-      <p style={subtitleStyle}>Submit a new support ticket</p>
+    <div>
+      {/* Brisk Olive form sheet: the record name once, large; no subtitle. */}
+      <h2 className="bo-rec-name" style={{ marginTop: 0 }}>New Ticket</h2>
 
       <div style={card}>
           <label style={labelStyle}>Raised To</label>
@@ -167,10 +167,10 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             type="text"
             value="Admin (admin@briskolive.com)"
             disabled
-            style={{ ...inputStyle, background: "#F3F4F6", color: "#6B7280" }}
+            style={{ ...inputStyle, background: "var(--muted-bg)", color: "var(--ink-muted)" }}
           />
 
-          <label style={labelStyle}>Title</label>
+          <label style={labelStyle}>Title<span style={{ color: "var(--danger)", marginLeft: 2 }}>*</span></label>
           <input
             type="text"
             placeholder="Short summary of the issue"
@@ -179,9 +179,9 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             style={inputStyle}
           />
 
-          <label style={labelStyle}>Description</label>
+          <label style={labelStyle}>Description<span style={{ color: "var(--danger)", marginLeft: 2 }}>*</span></label>
           <textarea
-            placeholder="Describe the issue in detail..."
+            placeholder="Describe the issue in detail"
             value={form.description}
             onChange={(e) => set("description", e.target.value)}
             rows={5}
@@ -215,7 +215,7 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             ))}
           </select>
 
-          <label style={labelStyle}>Action Needed By (date &amp; time) <span style={{ color: "#DC2626" }}>*</span></label>
+          <label style={labelStyle}>Action Needed By (Date &amp; Time)<span style={{ color: "var(--danger)", marginLeft: 2 }}>*</span></label>
           <div className="rw-row">
             <input
               type="date"
@@ -244,14 +244,14 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             return !NO_ESCALATION_CATEGORIES.includes(form.category) &&
               hoursLeft !== null && hoursLeft < ESCALATION_NOTICE_HOURS ? (
               <div style={escalationWarning} role="alert">
-                ⚠️ This Action Needed By time is less than {ESCALATION_NOTICE_HOURS} working hours away
+                This Action Needed By time is less than {ESCALATION_NOTICE_HOURS} working hours away
                 (week-offs, holidays and the admin's leave days don't count). If you submit,
                 an escalation will be raised against you with HR.
               </div>
             ) : null;
           })()}
 
-          <label style={labelStyle}>Attachment Link (optional)</label>
+          <label style={labelStyle}>Attachment Link</label>
           <input
             type="text"
             placeholder="Paste a link (Drive, SharePoint, etc.)"
@@ -260,9 +260,9 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
             style={inputStyle}
           />
 
-          <label style={labelStyle}>Or Upload a File (optional)</label>
+          <label style={labelStyle}>Or Upload a File</label>
           <input type="file" onChange={handleFileChange} disabled={uploading} style={{ marginTop: 4, maxWidth: "100%" }} />
-          {uploading && <span style={hintStyle}>Uploading...</span>}
+          {uploading && <span style={hintStyle}>Uploading…</span>}
           {file && !uploading && (
             <span style={hintStyle}>
               Attached: {file.name}{" "}
@@ -275,10 +275,10 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
           {error && <div style={errorStyle}>{error}</div>}
 
           <div className="rw-row" style={{ marginTop: 20 }}>
-            <button style={saveBtn} onClick={handleSubmit} disabled={saving}>
-              {saving ? "Submitting..." : "Submit Ticket"}
+            <button className="bo-primary" type="button" onClick={handleSubmit} disabled={saving}>
+              {saving ? "Submitting…" : "Submit Ticket"}
             </button>
-            <button style={cancelBtn} onClick={onCancel}>
+            <button className="bo-secondary" type="button" onClick={onCancel}>
               Cancel
             </button>
           </div>
@@ -287,89 +287,38 @@ export default function RaiseTicketForm({ onSave, onCancel }) {
   );
 }
 
-const titleStyle = {
-  margin: 0,
-  fontSize: 20,
-  fontWeight: 700,
-  color: "#111827",
-};
+// Brisk Olive tokens (bo/bo.css).
+const card = { display: "flex", flexDirection: "column", gap: 4, maxWidth: 720 };
 
-const subtitleStyle = {
-  margin: "4px 0 18px",
-  fontSize: 13,
-  color: "#6B7280",
-};
-
-const card = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 6,
-};
-
-const labelStyle = {
-  fontSize: 13,
-  fontWeight: 600,
-  color: "#374151",
-  marginTop: 10,
-};
+const labelStyle = { fontSize: 13, fontWeight: 600, color: "var(--ink-strong)", marginTop: 12 };
 
 const inputStyle = {
-  padding: "10px 14px",
-  border: "1px solid #D1D5DB",
-  borderRadius: 8,
+  minHeight: 34,
+  padding: "6px 10px",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius-md)",
   fontSize: 14,
   outline: "none",
   fontFamily: "inherit",
+  color: "var(--ink)",
+  background: "var(--surface)",
   width: "100%",
   boxSizing: "border-box",
 };
 
-const hintStyle = {
-  fontSize: 13,
-  color: "#4B5563",
-  marginTop: 4,
-};
+const hintStyle = { fontSize: 12, color: "var(--ink-muted)", marginTop: 2 };
 
 const escalationWarning = {
   fontSize: 13,
   fontWeight: 600,
-  color: "#B91C1C",
-  background: "#FEF2F2",
-  border: "1px solid #FCA5A5",
-  borderRadius: 8,
+  color: "var(--danger)",
+  background: "var(--danger-bg)",
+  border: "1px solid var(--danger-border)",
+  borderRadius: "var(--radius-md)",
   padding: "10px 12px",
   marginTop: 6,
 };
 
-const removeFileBtn = {
-  border: "none",
-  background: "none",
-  color: "#DC2626",
-  cursor: "pointer",
-  fontSize: 12,
-  textDecoration: "underline",
-};
+const removeFileBtn = { border: "none", background: "none", color: "var(--danger)", cursor: "pointer", fontSize: 12, textDecoration: "underline" };
 
-const errorStyle = {
-  color: "#DC2626",
-  fontSize: 13,
-  marginTop: 10,
-};
-
-const saveBtn = {
-  padding: "10px 20px",
-  border: "none",
-  borderRadius: 8,
-  background: "#1976d2",
-  color: "#fff",
-  fontWeight: 600,
-  cursor: "pointer",
-};
-
-const cancelBtn = {
-  padding: "10px 20px",
-  border: "1px solid #E5E7EB",
-  borderRadius: 8,
-  background: "#fff",
-  cursor: "pointer",
-};
+const errorStyle = { color: "var(--danger)", fontSize: 13, marginTop: 10 };

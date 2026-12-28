@@ -8,7 +8,7 @@
 html, body { overflow-x: hidden; }
 
 /* ── App shell ─────────────────────────────────────────── */
-.rw-main { margin-left: 200px; min-height: 100vh; padding: 2px 0; }
+.rw-main { margin-left: 260px; min-height: 100vh; padding: 2px 0; }
 @media (max-width: 900px) {
   .rw-main { margin-left: 0; }
 }
