@@ -24,14 +24,15 @@ function mapHrRoleToLocal(hrRole) {
 // next login without a migration. Failing open to '' (not throwing) if
 // HR-Forms is down — department-gated pages then
 // just fall back to role-only access rather than blocking login entirely.
-async function lookupDepartment(email) {
+async function lookupEmployee(email) {
   try {
     const employees = await getHrEmployees();
-    return employees.find(e => e.email === email)?.dept || '';
+    return employees.find(e => e.email === email) || null;
   } catch {
-    return '';
+    return null;
   }
 }
+const lookupDepartment = async (email) => (await lookupEmployee(email))?.dept || '';
 
 function signToken(user, department) {
   return jwt.sign(
@@ -73,13 +74,19 @@ router.post('/sso-login', asyncHandler(async (req, res) => {
   const { user: identity } = await exchangeRes.json();
   const email = String(identity.email).trim().toLowerCase();
 
+  // Name from the HR-Forms employee record when there is one: shared role
+  // mailboxes (sales.manager@, inventory.manager@) keep a leaver's name on
+  // the HR-Forms login account after someone new takes the mailbox over,
+  // while the employee record is kept current.
+  const employee = await lookupEmployee(email);
+
   const user = await User.findOneAndUpdate(
     { email },
-    { email, name: identity.name, role: mapHrRoleToLocal(identity.role) },
+    { email, name: employee?.name || identity.name, role: mapHrRoleToLocal(identity.role) },
     { new: true, upsert: true }
   );
 
-  const department = await lookupDepartment(email);
+  const department = employee?.dept || '';
 
   res.json({ success: true, token: signToken(user, department), user: toPublicUser(user, department) });
 }));

@@ -257,6 +257,8 @@ router.post("/:id/updates", async (req, res) => {
     // The raiser is always "Requester", even if they're also an admin.
     const role = isRaiser(req, ticket) ? "Requester" : admin ? "Assignee" : "CC";
     const hr = await hrLookup(req.user.email);
+    // HR-Forms employee record name over the login name (see createTicket.js).
+    const actorName = hr?.name || req.user.name;
 
     if (status) {
       const previous = ticket.status;
@@ -264,7 +266,7 @@ router.post("/:id/updates", async (req, res) => {
       ticket.done_date = closing ? (ticket.done_date || closedAt) : null;
       ticket.activity.push({
         author_id: req.user.id,
-        author_name: req.user.name,
+        author_name: actorName,
         action: "status_change",
         message: `Status changed from "${previous}" to "${status}"`,
       });
@@ -274,7 +276,7 @@ router.post("/:id/updates", async (req, res) => {
       ticket.cc = [...ticket.cc, ...newCc];
       ticket.activity.push({
         author_id: req.user.id,
-        author_name: req.user.name,
+        author_name: actorName,
         action: "comment",
         message: `Added to CC: ${newCc.join(", ")}`,
       });
@@ -283,7 +285,7 @@ router.post("/:id/updates", async (req, res) => {
     if (status || remark) {
       ticket.updates.push({
         author_id: req.user.id,
-        author_name: req.user.name,
+        author_name: actorName,
         author_email: req.user.email,
         author_designation: hr?.designation || "",
         author_role: role,
@@ -302,7 +304,7 @@ router.post("/:id/updates", async (req, res) => {
       kind: closing ? "closed" : "update",
       actorEmail: req.user.email,
       update: status || remark ? ticket.updates[ticket.updates.length - 1] : null,
-      actor: { name: req.user.name, designation: hr?.designation || "" },
+      actor: { name: actorName, designation: hr?.designation || "" },
       addedCc: newCc,
       attachmentUrl: absoluteUrl(req, ticket.attachment_file_url),
     }).catch((err) => console.error("Ticket update mail failed:", err));

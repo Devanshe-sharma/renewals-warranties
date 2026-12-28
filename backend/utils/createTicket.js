@@ -109,7 +109,10 @@ async function createTicket(p) {
     ...(p.sourceRef ? { source_ref: p.sourceRef } : {}),
     cc: normalizeCc(p.cc),
     raised_by_id: p.raiser.id,
-    raised_by_name: p.raiser.name,
+    // The HR-Forms employee record's name wins over the login name: shared
+    // role mailboxes (sales.manager@, inventory.manager@) keep a leaver's
+    // name on the HR-Forms login account after someone new takes over.
+    raised_by_name: raiserHr?.name || p.raiser.name,
     raised_by_email: p.raiser.email,
     raised_by_role: p.raiser.role || "user",
     raised_by_designation: raiserHr?.designation || "",
