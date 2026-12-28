@@ -4,6 +4,7 @@ import {
   Routes,
   Route,
   useNavigate,
+  Navigate,
   useLocation,
 } from "react-router-dom";
 
@@ -20,7 +21,6 @@ import StatusRulesPage from "./pages/StatusRulesPage";
 
 import TicketsPage from "./pages/tickets/TicketsPage";
 import MyTicketsPage from "./pages/tickets/MyTicketsPage";
-import TravelRequestForm from "./pages/travel/TravelRequestForm";
 import TravelManagementPage from "./pages/travel/TravelManagementPage";
 import SsoCallback from "./pages/SsoCallback";
 import SsoLogout from "./pages/SsoLogout";
@@ -198,27 +198,10 @@ function AppContent() {
             element={<MyTicketsPage />}
           />
 
-          <Route
-            path="/travel"
-            element={
-              <TravelManagementPage
-                onNew={() => navigate("/travel/request")}
-              />
-            }
-          />
+          <Route path="/travel" element={<TravelManagementPage />} />
 
-          <Route
-            path="/travel/request"
-            element={
-              <TravelRequestForm
-                onSave={(trip) => {
-                  showToast(`${trip.travel_id} sent to ${trip.manager} for approval.`);
-                  navigate("/travel");
-                }}
-                onCancel={() => navigate("/travel")}
-              />
-            }
-          />
+          {/* The request form now lives inside Travel Management. */}
+          <Route path="/travel/request" element={<Navigate to="/travel?new=1" replace />} />
         </Routes>
       </main>
 

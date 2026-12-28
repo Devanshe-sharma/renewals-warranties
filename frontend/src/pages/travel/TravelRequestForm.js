@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import { Autocomplete, TextField } from "@mui/material";
 import { UserContext } from "../../context/UserContext";
-import Navbar, { NavbarButton } from "../../components/navbar";
 import {
   travelApi, errorMessage, eventLag, noticeScore, fmtDate, fmtDateTime, fmtDue, NOTICE_RULES, noticeRuleLabel,
 } from "./travelStore";
@@ -72,8 +71,6 @@ function categoryForDesignation(designation) {
   const c = CATEGORIES[2].designations.some((x) => d.includes(x.toLowerCase()));
   return c ? "Category C" : "";
 }
-
-const BRAND_BLUE = "#1976d2";
 
 const todayISO = () => {
   const d = new Date();
@@ -148,94 +145,17 @@ const modeNoticeHint = (mode) => {
     : `${mode}: no notice rule — no late score or escalation.`;
 };
 
-const s = {
-  panel: {
-    background: "#fff",
-    border: "1px solid #e5e7eb",
-    borderRadius: 14,
-    padding: "clamp(14px, 4vw, 24px)",
-    boxShadow: "0 4px 16px rgba(0,0,0,0.04)",
-  },
-  h2: { fontSize: 20, fontWeight: 700, margin: "0 0 4px", color: "#111827" },
-  muted: { color: "#6b7280", fontSize: 13 },
-  h3: { fontSize: 15, fontWeight: 700, margin: "22px 0 12px", color: "#1f2937" },
-  field: { display: "flex", flexDirection: "column", gap: 5, minWidth: 0 },
-  full: { gridColumn: "1 / -1" },
-  label: { fontSize: 12, fontWeight: 700, color: "#374151" },
-  input: {
-    width: "100%",
-    border: "1px solid #d1d5db",
-    borderRadius: 8,
-    padding: "10px 11px",
-    fontSize: 14,
-    fontFamily: "inherit",
-    background: "#fff",
-    outline: "none",
-    boxSizing: "border-box",
-    minWidth: 0,
-  },
-  hr: { border: 0, borderTop: "1px solid #e5e7eb", margin: "22px 0 0" },
-  actions: { display: "flex", gap: 10, marginTop: 22, flexWrap: "wrap" },
-  primary: {
-    background: BRAND_BLUE,
-    color: "#fff",
-    border: 0,
-    borderRadius: 8,
-    padding: "10px 18px",
-    fontWeight: 600,
-    fontSize: 14,
-    cursor: "pointer",
-  },
-  secondary: {
-    background: "#f3f4f6",
-    color: "#1f2937",
-    border: "1px solid #e5e7eb",
-    borderRadius: 8,
-    padding: "10px 18px",
-    fontWeight: 600,
-    fontSize: 14,
-    cursor: "pointer",
-  },
-  requestDate: {
-    textAlign: "right",
-    background: "#f9fafb",
-    border: "1px solid #e5e7eb",
-    borderRadius: 10,
-    padding: "8px 14px",
-  },
-  note: {
-    marginTop: 12,
-    background: "#eff6ff",
-    border: "1px solid #bfdbfe",
-    color: "#1e3a8a",
-    borderRadius: 8,
-    padding: "9px 12px",
-    fontSize: 13,
-  },
-  warn: {
-    marginTop: 8,
-    background: "#fef2f2",
-    border: "1px solid #fecaca",
-    color: "#991b1b",
-    borderRadius: 8,
-    padding: "9px 12px",
-    fontSize: 13,
-  },
-  error: {
-    background: "#fef2f2",
-    color: "#b91c1c",
-    border: "1px solid #fecaca",
-    borderRadius: 8,
-    padding: "10px 12px",
-    marginTop: 16,
-    fontSize: 13,
-  },
-};
+// Brisk Olive norm: classes from bo/bo.css (bo-input, bo-field, bo-sec, …).
+const muiInput = { "& .MuiOutlinedInput-root": { borderRadius: "6px", fontSize: 14, background: "var(--surface)" } };
+const hint = { fontSize: 12, color: "var(--ink-muted)" };
+const section = { borderTop: "1px solid var(--divider)", margin: "24px 0 0", paddingTop: 20 };
 
+// "Departure Date *" → label with a red asterisk.
 function Field({ label, full, children }) {
+  const required = label.endsWith(" *");
   return (
-    <div style={{ ...s.field, ...(full ? s.full : null) }}>
-      <label style={s.label}>{label}</label>
+    <div className="bo-field" style={{ minWidth: 0, ...(full ? { gridColumn: "1 / -1" } : null) }}>
+      <label>{required ? label.slice(0, -2) : label}{required && <span className="req">*</span>}</label>
       {children}
     </div>
   );
@@ -317,11 +237,11 @@ export default function TravelRequestForm({ onSave, onCancel }) {
   const notice = noticeScore(form.outDate, form.outTime, form.outMode);
 
   const input = (k, type = "text", extra = {}) => (
-    <input style={s.input} type={type} value={form[k]} onChange={set(k)} {...extra} />
+    <input className="bo-input" type={type} value={form[k]} onChange={set(k)} {...extra} />
   );
   // options: strings, or { value, label }; placeholder adds an empty first option.
   const select = (k, options, { onChange, placeholder } = {}) => (
-    <select style={s.input} value={form[k]} onChange={onChange || set(k)}>
+    <select className="bo-input" value={form[k]} onChange={onChange || set(k)}>
       {placeholder && <option value="">{placeholder}</option>}
       {options.map((o) => {
         const value = typeof o === "string" ? o : o.value;
@@ -338,9 +258,9 @@ export default function TravelRequestForm({ onSave, onCancel }) {
   const byTrain = form.outMode === "Train" || (returnOn && form.returnMode === "Train");
 
   const railNote = (
-    <div style={s.note}>
-      🚆 Rail entitlement: <b>{rail || "select a category in section 1"}</b>
-      {rail && ` (${form.category})`}
+    <div className="bo-callout info">
+      <b>Rail Entitlement</b>
+      <div>{rail ? `${rail} (${form.category})` : "Select a category under Employee & Purpose."}</div>
     </div>
   );
 
@@ -359,7 +279,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
         <li {...props} key={e.empId}>
           <div>
             <div style={{ fontSize: 14 }}>{e.name}</div>
-            <div style={{ fontSize: 11, color: "#6b7280" }}>
+            <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
               {[e.empId, e.designation, e.dept].filter(Boolean).join(" · ")}
             </div>
           </div>
@@ -368,8 +288,8 @@ export default function TravelRequestForm({ onSave, onCancel }) {
       renderInput={(params) => (
         <TextField
           {...params}
-          placeholder={loadingEmployees ? "Loading employees..." : placeholder}
-          sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" } }}
+          placeholder={loadingEmployees ? "Loading employees…" : placeholder}
+          sx={muiInput}
         />
       )}
     />
@@ -434,46 +354,30 @@ export default function TravelRequestForm({ onSave, onCancel }) {
   };
 
   return (
-    <div style={{ paddingTop: 56 }}>
-      <Navbar
-        title="Travel Request"
-        subtitle="Raise a new travel request for approval"
-        breadcrumb={[{ label: "Travel Management", onClick: onCancel }, { label: "Travel Request" }]}
-        actions={onCancel && <NavbarButton onClick={onCancel} label="← Back to Travel Management" variant="secondary" />}
-      />
-    <div className="rw-page" style={{ maxWidth: 1100 }}>
-      <section style={s.panel}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
-          <div style={{ flex: "1 1 260px", minWidth: 0 }}>
-            <h2 style={s.h2}>New Travel Request</h2>
-            <div style={s.muted}>
-              Complete all applicable details. Outbound, return and hotel bookings are tracked independently.
-            </div>
-          </div>
-          <div style={s.requestDate}>
-            <div style={{ fontSize: 11, color: "#6b7280", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.3 }}>
-              Request Date
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: "#111827", marginTop: 2 }}>
-              {new Date(form.requestDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
-            </div>
-          </div>
+    <>
+      <div className="bo-rec-head">
+        <div style={{ minWidth: 0, flex: "1 1 360px" }}>
+          <h2 className="bo-rec-name">New Travel Request</h2>
         </div>
+        <div className="bo-stats" style={{ gridTemplateColumns: "170px" }}>
+          <div className="bo-stat" style={{ borderRight: 0 }}><span><b>{fmtDate(form.requestDate)}</b>Request Date</span></div>
+        </div>
+      </div>
 
-        <form onSubmit={handleSubmit} onReset={(e) => { e.preventDefault(); setForm(blankForm()); setError(""); }}>
-          <h3 style={s.h3}>1. Employee &amp; Purpose</h3>
+      <form onSubmit={handleSubmit} onReset={(e) => { e.preventDefault(); setForm(blankForm()); setError(""); }}>
+          <h3 className="bo-sec">Employee &amp; Purpose</h3>
           <div className="rw-grid-3">
             <Field label="Employee Name *">
               {employeesError
                 ? input("employee", "text", { placeholder: "Type employee name" })
                 : employeePicker(selectedEmployee, pickEmployee, "Search employee")}
               {employeesError && (
-                <span style={{ fontSize: 11, color: "#b91c1c" }}>
+                <span className="bo-err" style={{ fontSize: 12 }}>
                   {employeesError} — type the name instead.
                 </span>
               )}
             </Field>
-            <Field label="Other Employees Travelling (optional)">
+            <Field label="Other Employees Travelling">
               <Autocomplete
                 multiple
                 freeSolo
@@ -489,7 +393,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
                   <TextField
                     {...params}
                     placeholder={form.coTravellers.length ? "" : "Search or type names, press Enter"}
-                    sx={{ "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, background: "#fff" } }}
+                    sx={muiInput}
                   />
                 )}
               />
@@ -499,7 +403,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
             <Field label="Category *">
               {select("category", CATEGORIES, { placeholder: "Select category", onChange: setRuleField("category") })}
               {form.category && (
-                <span style={{ fontSize: 11, color: "#6b7280" }}>
+                <span style={hint}>
                   {CATEGORIES.find((c) => c.value === form.category).designations.join(", ")}
                 </span>
               )}
@@ -510,13 +414,13 @@ export default function TravelRequestForm({ onSave, onCancel }) {
                 ? input("manager", "text", { placeholder: "Type manager name" })
                 : employeePicker(selectedManager, pickManager, form.manager || "Auto-filled from reporting head")}
               {!employeesError && form.manager && !form.managerEmail && (
-                <span style={{ fontSize: 11, color: "#b45309" }}>
+                <span style={{ ...hint, color: "var(--warning)" }}>
                   “{form.manager}” isn't in the employee list — pick the manager so the approval email reaches them.
                 </span>
               )}
             </Field>
             <Field label="Related Event (HR-Forms Outing)" full>
-              <select style={s.input} value={form.eventId} onChange={set("eventId")}>
+              <select className="bo-input" value={form.eventId} onChange={set("eventId")}>
                 <option value="">Not linked to an event</option>
                 {events.map((ev) => (
                   <option key={ev.id} value={ev.id}>
@@ -526,30 +430,30 @@ export default function TravelRequestForm({ onSave, onCancel }) {
                   </option>
                 ))}
               </select>
-              {eventsError && <span style={{ fontSize: 11, color: "#b91c1c" }}>{eventsError}</span>}
+              {eventsError && <span className="bo-err" style={{ fontSize: 12 }}>{eventsError}</span>}
               {selectedEvent && lag && (
-                <div style={s.note}>
-                  Event created on <b>{fmtDateTime(selectedEvent.createdAt)}</b> · travel request raised{" "}
-                  <b>{lag.days === 0 ? "the same day" : `${lag.days} day${lag.days === 1 ? "" : "s"} later`}</b>.
+                <div className="bo-callout info" style={{ marginTop: 8 }}>
+                  <b>Event Timing</b>
+                  <div>Event created on <b>{fmtDateTime(selectedEvent.createdAt)}</b> · travel request raised{" "}
+                  <b style={{ display: "inline", color: "inherit" }}>{lag.days === 0 ? "the same day" : `${lag.days} day${lag.days === 1 ? "" : "s"} later`}</b>.</div>
                 </div>
               )}
             </Field>
             <Field label="Business Purpose *" full>
               <textarea
-                style={{ ...s.input, minHeight: 70, resize: "vertical" }}
+                className="bo-input" rows={3}
                 value={form.purpose}
                 onChange={set("purpose")}
-                placeholder="Client meeting, factory visit, training..."
+                placeholder="Client meeting, factory visit, training…"
               />
             </Field>
           </div>
 
-          <hr style={s.hr} />
-          <h3 style={s.h3}>2. Onward Journey</h3>
+          <h3 className="bo-sec" style={section}>Onward Journey</h3>
           <div className="rw-grid-3">
             <Field label="Planned or Unplanned? *">
               {select("journeyType", ["Planned", "Unplanned"], { onChange: setRuleField("journeyType") })}
-              <span style={{ fontSize: 11, color: "#6b7280" }}>
+              <span style={hint}>
                 {isTopManagement(form)
                   ? "Category A: all travel modes available, no approval needed."
                   : form.journeyType === "Planned"
@@ -558,7 +462,7 @@ export default function TravelRequestForm({ onSave, onCancel }) {
               </span>
             </Field>
             {askApproval && (
-              <Field label="Is this approved? *">{select("unplannedApproved", ["Yes", "No"], { placeholder: "Select" })}</Field>
+              <Field label="Is This Approved? *">{select("unplannedApproved", ["Yes", "No"], { placeholder: "Select" })}</Field>
             )}
             <Field label="Origin *">{input("from")}</Field>
             <Field label="Destination *">{input("to")}</Field>
@@ -567,24 +471,26 @@ export default function TravelRequestForm({ onSave, onCancel }) {
             <Field label="Departure Time Slot">{select("outTime", TIME_SLOTS, { placeholder: "Select time slot" })}</Field>
             <Field label="Onward Mode">
               {select("outMode", modes)}
-              <span style={{ fontSize: 11, color: "#6b7280" }}>{modeNoticeHint(form.outMode)}</span>
+              <span style={hint}>{modeNoticeHint(form.outMode)}</span>
             </Field>
             {form.outMode === "Other" && (
               <Field label="Onward Mode (Other) *">{input("outModeOther", "text", { placeholder: "e.g. Auto rickshaw, ferry", maxLength: 100 })}</Field>
             )}
           </div>
           {notice && (
-            <div style={{ ...(notice.late > 0 ? s.warn : s.note), marginTop: 10 }}>
-              Travel should be requested by <b>{fmtDue(notice.deadline)}</b> ({notice.label}).{" "}
-              {notice.late > 0
-                ? <>This request is <b>{notice.late} day{notice.late === 1 ? "" : "s"} late</b> — late score <b>{notice.score}</b>, and it will be escalated. Your manager will see this.</>
-                : <>On time — no late score.</>}
+            <div className={`bo-callout ${notice.late > 0 ? "danger" : "success"}`}>
+              <b>{notice.late > 0 ? `${notice.late} day${notice.late === 1 ? "" : "s"} late` : "On time"}</b>
+              <div>
+                Travel should be requested by {fmtDue(notice.deadline)} ({notice.label}).{" "}
+                {notice.late > 0
+                  ? `Late score −${notice.late}, and it will be escalated. Your manager will see this.`
+                  : "No late score."}
+              </div>
             </div>
           )}
           {form.outMode === "Train" && railNote}
 
-          <hr style={s.hr} />
-          <h3 style={s.h3}>3. Return Journey</h3>
+          <h3 className="bo-sec" style={section}>Return Journey</h3>
           <div className="rw-grid-3">
             <Field label="Return Journey Required?">{select("returnRequired", ["Yes", "No"])}</Field>
             {returnOn && (
@@ -602,23 +508,21 @@ export default function TravelRequestForm({ onSave, onCancel }) {
           </div>
           {returnOn && form.returnMode === "Train" && railNote}
 
-          <hr style={s.hr} />
-          <h3 style={s.h3}>4. Hotel / Accommodation</h3>
+          <h3 className="bo-sec" style={section}>Hotel</h3>
           <div className="rw-grid-3">
             <Field label="Hotel Required?">{select("hotel", ["Yes", "No"])}</Field>
             {hotelOn && (
               <>
                 <Field label="Hotel City / Preferred Area">{input("hotelAddress")}</Field>
-                <Field label="Check-in Date">{input("checkin", "date")}</Field>
-                <Field label="Check-out Date">{input("checkout", "date", { min: form.checkin || undefined })}</Field>
+                <Field label="Check-In Date">{input("checkin", "date")}</Field>
+                <Field label="Check-Out Date">{input("checkout", "date", { min: form.checkin || undefined })}</Field>
                 <Field label="Number of Nights">{input("nights", "number", { min: 0 })}</Field>
                 <Field label="Room Type">{select("room", ROOM_TYPES)}</Field>
               </>
             )}
           </div>
 
-          <hr style={s.hr} />
-          <h3 style={s.h3}>5. Travel Cost &amp; Remarks</h3>
+          <h3 className="bo-sec" style={section}>Cost &amp; Remarks</h3>
           <div className="rw-grid-3">
             <Field label="Estimated Total Travel Cost (₹) *">{input("estimate", "number", { min: 0, step: 1 })}</Field>
             <Field label="Petty Cash Required?">{select("pettyCash", ["Yes", "No"])}</Field>
@@ -627,25 +531,24 @@ export default function TravelRequestForm({ onSave, onCancel }) {
             )}
             <Field label="Special Requirements" full>
               <textarea
-                style={{ ...s.input, minHeight: 70, resize: "vertical" }}
+                className="bo-input" rows={3}
                 value={form.remarks}
                 onChange={set("remarks")}
-                placeholder="Preferred flight time, hotel category, advance request..."
+                placeholder="Preferred flight time, hotel category, advance request…"
               />
             </Field>
           </div>
 
-          {error && <div style={s.error}>{error}</div>}
+          {error && <div className="bo-callout danger"><b>Can't Submit Yet</b><div>{error}</div></div>}
 
-          <div style={s.actions}>
-            <button type="submit" style={{ ...s.primary, opacity: saving ? 0.6 : 1 }} disabled={saving}>
-              {saving ? "Submitting..." : "Submit for Approval"}
+          <div className="bo-form-actions" style={{ marginTop: 24 }}>
+            <button type="submit" className="bo-primary" disabled={saving}>
+              {saving ? "Submitting…" : "Submit for Approval"}
             </button>
-            <button type="reset" style={s.secondary}>Clear Form</button>
+            <button type="reset" className="bo-secondary">Clear Form</button>
+            {onCancel && <button type="button" className="bo-secondary" onClick={onCancel}>Cancel</button>}
           </div>
         </form>
-      </section>
-    </div>
-    </div>
+    </>
   );
 }

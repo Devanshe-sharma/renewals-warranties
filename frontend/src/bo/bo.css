@@ -317,6 +317,23 @@
 .bo-tag-list{display:flex;flex-wrap:wrap;gap:var(--space-6)}
 .bo-tag{display:inline-flex;align-items:center;height:22px;padding:0 var(--space-8);border-radius:var(--radius-sm);background:var(--row-divider);font-size:13px;color:var(--ink-body)}
 
+/* Callout tones, menu counts, file chips, textareas anywhere. */
+.bo-callout.info{border-color:var(--info-border);background:var(--info-bg)}
+.bo-callout.info b{color:var(--info)}
+.bo-callout.danger{border-color:var(--danger-border,#f3c9c9);background:var(--danger-bg)}
+.bo-callout.danger b{color:var(--danger)}
+.bo-callout.success{border-color:var(--success-border,#cfe6c4);background:var(--success-bg)}
+.bo-callout.success b{color:var(--success)}
+.bo-callout > :last-child{font-size:14px;color:var(--ink-body)}
+.bo-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--radius-pill);background:var(--danger);color:#fff;font-size:11px;font-weight:700}
+textarea.bo-input{height:auto;padding:8px var(--space-10);line-height:1.5;resize:vertical}
+.bo-file{display:inline-flex;align-items:center;gap:var(--space-6);height:26px;padding:0 var(--space-4) 0 var(--space-10);border:1px solid var(--divider);border-radius:var(--radius-sm);background:var(--surface);font-size:13px;max-width:100%}
+.bo-file a{color:var(--link);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bo-file button{border:0;background:none;color:var(--ink-muted);cursor:pointer;font-size:16px;line-height:1;padding:0 4px}
+.bo-upload{display:inline-flex;align-items:center;gap:var(--space-6);height:30px;padding:0 var(--space-12);border:1px dashed var(--border);border-radius:var(--radius-md);background:var(--surface);font-size:14px;color:var(--ink-body);cursor:pointer}
+.bo-upload[aria-disabled="true"]{opacity:.6;cursor:default}
+.bo-danger-btn{color:var(--danger) !important;border-color:var(--danger) !important}
+
 /* Smaller screens: the panel and top bar may wrap, tables scroll sideways. */
 @media (max-width: 1100px) {
   .bo-panel{padding:var(--space-8) var(--space-16)}

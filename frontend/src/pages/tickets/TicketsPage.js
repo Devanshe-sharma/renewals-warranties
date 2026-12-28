@@ -4,8 +4,11 @@ import RaiseTicketForm from "./RaiseTicketForm";
 import CcPicker from "./CcPicker";
 import { UserContext } from "../../context/UserContext";
 import { ticketScore, formatTurnaround, setOffDays } from "./ticketScore";
-import TopBar, { useDismiss } from "../../bo/TopBar";
-import Icon, { Caret } from "../../bo/icons";
+import TopBar from "../../bo/TopBar";
+import Icon from "../../bo/icons";
+import {
+  Pill, DateCell, filterRows, includesText, sortRows, useListState, ListPanel, ListTable, ActionMenu, RecordPanel, downloadCsv,
+} from "../../bo/ListKit";
 import "../../bo/bo.css";
 
 // Tickets, built on the Brisk Olive norm (ListPageTemplate + FormPageTemplate):
@@ -74,6 +77,8 @@ function defaultKey(t) {
   return [istDay(t.plan_date) <= istDay(new Date()) ? 1 : 2, +new Date(t.plan_date)];
 }
 
+const byDefaultKey = (a, b) => { const x = defaultKey(a), y = defaultKey(b); return x[0] - y[0] || x[1] - y[1]; };
+
 // ── KPI chips (quick filters next to the title) ───────────────────────────
 const KPIS = [
   { key: "all", label: "Total", tone: "", test: () => true },
@@ -115,7 +120,6 @@ const FILTER_GROUPS = [
     ],
   },
 ];
-const FILTER_OPTION = Object.fromEntries(FILTER_GROUPS.flatMap((g) => g.options.map((o) => [o.key, { ...o, group: g.key }])));
 
 // ── Group By menu ─────────────────────────────────────────────────────────
 const GROUP_BYS = [
@@ -127,9 +131,10 @@ const GROUP_BYS = [
   { key: "month", label: "Raised Month", value: (t) => `${MONTHS[new Date(t.createdAt).getMonth()]} ${new Date(t.createdAt).getFullYear()}` },
 ];
 
-const BLANK_VIEW = { kpi: "all", filters: [], search: [], groupBy: "" };
-
-const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+const searchMatch = (t, field, q) =>
+  field === "raisedBy"
+    ? includesText(q, t.raised_by_name)
+    : includesText(q, t.ticket_id, t.title, t.description, t.raised_by_name, (t.cc || []).join(" "));
 
 export default function TicketsPage({ mineOnly = false }) {
   const { user, token } = useContext(UserContext);
@@ -145,15 +150,8 @@ export default function TicketsPage({ mineOnly = false }) {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-
-  // List view state — kept while a record is open so the breadcrumb returns
-  // to the same search, page and grouping.
-  const [view, setView] = useState(BLANK_VIEW);
-  const [sort, setSort] = useState(null); // { key, dir: 1 | -1 }
-  const [page, setPage] = useState(0);
-  const [perPage, setPerPage] = useState(80);
-  const [selected, setSelected] = useState(() => new Set());
-  const [collapsed, setCollapsed] = useState(() => new Set());
+  const list = useListState([mineOnly]);
+  const { view, sort, selected, setSelected } = list;
 
   const authHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 
@@ -183,40 +181,18 @@ export default function TicketsPage({ mineOnly = false }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mineOnly]);
 
-  // Reset paging and ticks whenever the result set changes shape.
-  useEffect(() => { setPage(0); setSelected(new Set()); }, [view, mineOnly]);
+  const columns = COLUMNS.filter((c) => !c.adminOnly || adminView);
+  const groupBys = GROUP_BYS.filter((g) => !g.adminOnly || adminView);
 
-  const rows = useMemo(() => {
-    const kpi = KPIS.find((k) => k.key === view.kpi) || KPIS[0];
-    const byGroup = {};
-    view.filters.forEach((f) => { const o = FILTER_OPTION[f]; if (o) (byGroup[o.group] = byGroup[o.group] || []).push(o.test); });
-    const match = (t) => {
-      if (!kpi.test(t)) return false;
-      if (!Object.values(byGroup).every((tests) => tests.some((fn) => fn(t)))) return false;
-      return view.search.every(({ field, value }) => {
-        const q = value.toLowerCase();
-        if (field === "raisedBy") return (t.raised_by_name || "").toLowerCase().includes(q);
-        return [t.ticket_id, t.title, t.description, t.raised_by_name, (t.cc || []).join(" ")]
-          .some((v) => String(v || "").toLowerCase().includes(q));
-      });
-    };
-    const list = tickets.filter(match);
-    if (!sort) {
-      return list.map((t) => ({ t, k: defaultKey(t) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1]).map(({ t }) => t);
-    }
-    const col = COLUMNS.find((c) => c.key === sort.key);
-    return [...list].sort((a, b) => {
-      const x = col.sortValue(a), y = col.sortValue(b);
-      return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
-    });
-  }, [tickets, view, sort]);
+  const rows = useMemo(
+    () => sortRows(filterRows(tickets, view, { kpis: KPIS, filterGroups: FILTER_GROUPS, searchMatch }), sort, COLUMNS, byDefaultKey),
+    [tickets, view, sort]
+  );
 
   const counts = useMemo(
     () => Object.fromEntries(KPIS.map((k) => [k.key, tickets.filter(k.test).length])),
     [tickets]
   );
-
-  const columns = COLUMNS.filter((c) => !c.adminOnly || adminView);
 
   // ── Record page ────────────────────────────────────────────────────────
   const goList = () => setParams({});
@@ -225,15 +201,7 @@ export default function TicketsPage({ mineOnly = false }) {
   if (isNew) {
     return (
       <Frame mineOnly={mineOnly}>
-        <div className="bo-panel" style={{ gap: 14 }}>
-          <div className="bo-prow" style={{ minHeight: 32 }}>
-            <h1 className="bo-h1">
-              <button type="button" className="bo-crumb" onClick={goList} style={crumbBtn}>{listName}</button>{" "}
-              <span className="bo-crumb-sep">/</span> New
-            </h1>
-          </div>
-          <div className="bo-prow bo-prow-actions"><div /><span /><span /></div>
-        </div>
+        <RecordPanel listName={listName} onBack={goList} recordName="New" />
         <div className="bo-sheet-ground">
           <article className="bo-sheet">
             <RaiseTicketForm
@@ -269,31 +237,19 @@ export default function TicketsPage({ mineOnly = false }) {
   }
 
   // ── List page ──────────────────────────────────────────────────────────
-  const grouping = GROUP_BYS.find((g) => g.key === view.groupBy && (!g.adminOnly || adminView));
-  const pageRows = grouping ? rows : rows.slice(page * perPage, page * perPage + perPage);
-  const pageIds = pageRows.map((t) => t._id);
-  const allTicked = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
-  const toggle = (id) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const toggleAll = () => setSelected((s) => {
-    const n = new Set(s);
-    if (allTicked) pageIds.forEach((id) => n.delete(id)); else pageIds.forEach((id) => n.add(id));
-    return n;
-  });
+  const grouping = groupBys.find((g) => g.key === view.groupBy);
 
   const exportSelected = () => {
     const chosen = rows.filter((t) => selected.has(t._id));
-    const head = ["Ticket", "Title", "Description", "Priority", "Category", "Status", "Timeliness", "Score", "Raised By", "Raised At", "Action Needed By", "Done On"];
-    const lines = chosen.map((t) => {
-      const tl = timeliness(t);
-      return [t.ticket_id, t.title, t.description, t.priority, t.category || "General", t.status, tl.word, tl.score ?? "",
-        t.raised_by_name, fmtDateTime(t.createdAt), t.plan_time ? fmtDateTime(t.plan_date) : fmtDate(t.plan_date), fmtDateTime(t.done_date)].map(csvCell).join(",");
-    });
-    const blob = new Blob(["\ufeff" + [head.map(csvCell).join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `tickets-${istDay(new Date())}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    downloadCsv(
+      `tickets-${istDay(new Date())}.csv`,
+      ["Ticket", "Title", "Description", "Priority", "Category", "Status", "Timeliness", "Score", "Raised By", "Raised At", "Action Needed By", "Done On"],
+      chosen.map((t) => {
+        const tl = timeliness(t);
+        return [t.ticket_id, t.title, t.description, t.priority, t.category || "General", t.status, tl.word, tl.score ?? "",
+          t.raised_by_name, fmtDateTime(t.createdAt), t.plan_time ? fmtDateTime(t.plan_date) : fmtDate(t.plan_date), fmtDateTime(t.done_date)];
+      })
+    );
   };
 
   const deleteSelected = async () => {
@@ -306,159 +262,46 @@ export default function TicketsPage({ mineOnly = false }) {
     fetchTickets();
   };
 
-  const from = rows.length ? page * perPage + 1 : 0;
-  const to = Math.min(rows.length, (page + 1) * perPage);
-  const lastPage = Math.max(0, Math.ceil(rows.length / perPage) - 1);
-
-  const onSort = (key) => setSort((s) => (!s || s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null));
-
-  const renderRow = (t) => (
-    <tr key={t._id} className={`bo-row${selected.has(t._id) ? " bo-sel" : ""}`} onClick={() => openRecord(t._id)}>
-      <td className="bo-td" onClick={(e) => e.stopPropagation()}>
-        <input className="bo-cb" type="checkbox" checked={selected.has(t._id)} onChange={() => toggle(t._id)} aria-label={`Select ${t.ticket_id}`} />
-      </td>
-      {columns.map((c) => <td key={c.key} className={`bo-td ${c.className || ""}`}>{c.cell(t)}</td>)}
-    </tr>
-  );
-
-  let body;
-  if (loading) {
-    body = <tr><td colSpan={columns.length + 1} className="bo-empty-row">Loading tickets…</td></tr>;
-  } else if (loadError) {
-    body = <tr><td colSpan={columns.length + 1} className="bo-empty-row" style={{ color: "var(--danger)" }}>{loadError}</td></tr>;
-  } else if (!rows.length) {
-    body = <tr><td colSpan={columns.length + 1} className="bo-empty-row">{tickets.length ? "No tickets match this search." : "No tickets yet."}</td></tr>;
-  } else if (grouping) {
-    const groups = [];
-    const index = {};
-    rows.forEach((t) => {
-      const g = grouping.value(t);
-      if (!(g in index)) { index[g] = groups.length; groups.push({ name: g, items: [] }); }
-      groups[index[g]].items.push(t);
-    });
-    body = (
-      <>
-        {groups.map((g) => {
-          const shut = collapsed.has(g.name);
-          return (
-            <React.Fragment key={g.name}>
-              <tr className="bo-grp" onClick={() => setCollapsed((s) => { const n = new Set(s); shut ? n.delete(g.name) : n.add(g.name); return n; })}>
-                <td colSpan={columns.length + 1}>
-                  <Icon name={shut ? "right" : "down"} size={14} />{g.name} <span>({g.items.length})</span>
-                </td>
-              </tr>
-              {!shut && g.items.map(renderRow)}
-            </React.Fragment>
-          );
-        })}
-        <tr className="bo-tot"><td colSpan={columns.length + 1}>Total {rows.length}</td></tr>
-      </>
-    );
-  } else {
-    body = pageRows.map(renderRow);
-  }
-
   return (
     <Frame mineOnly={mineOnly}>
-      <div className="bo-panel">
-        <div className="bo-prow bo-prow-title">
-          <div className="bo-title-left">
-            <h1 className="bo-h1">{listName}</h1>
-            <div className="bo-kpis" role="group" aria-label="Quick filters">
-              {KPIS.map((k) => (
-                <button
-                  key={k.key}
-                  type="button"
-                  className={`bo-kpi ${counts[k.key] ? k.tone : "muted"}`}
-                  aria-pressed={view.kpi === k.key && k.key !== "all"}
-                  onClick={() => setView((v) => ({ ...v, kpi: v.kpi === k.key ? "all" : k.key }))}
-                >
-                  <b>{counts[k.key] ?? 0}</b>{k.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <button className="bo-btn" type="button" onClick={() => { setView(BLANK_VIEW); setSort(null); }}>
-            <Icon name="reset" />Reset Filters
+      <ListPanel
+        title={listName}
+        kpis={KPIS}
+        counts={counts}
+        list={list}
+        filterGroups={FILTER_GROUPS}
+        groupBys={groupBys}
+        searchFields={[{ field: "all", label: "Ticket" }, ...(adminView ? [{ field: "raisedBy", label: "Raised By" }] : [])]}
+        searchPlaceholder={adminView ? "Search ticket, title, description, raised by…" : "Search ticket, title, description…"}
+        favoritesKey={`bo.favorites.${mineOnly ? "myTickets" : "tickets"}.${user.email}`}
+        primary={
+          <button className="bo-primary" type="button" onClick={() => setParams({ new: "1" })}>
+            <Icon name="plus" size={14} strokeWidth={3} />Raise Ticket
           </button>
-        </div>
-
-        <div className="bo-prow bo-prow-search">
-          <SearchBox view={view} setView={setView} adminView={adminView} />
-          <div className="bo-segs" role="group" aria-label="Search panel">
-            <FiltersMenu view={view} setView={setView} />
-            <GroupByMenu view={view} setView={setView} adminView={adminView} />
-            <FavoritesMenu view={view} setView={setView} storageKey={`bo.favorites.${mineOnly ? "myTickets" : "tickets"}.${user.email}`} />
-          </div>
-        </div>
-
-        <div className="bo-prow bo-prow-actions">
-          {selected.size ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span className="bo-selcount"><strong>{selected.size}</strong> selected</span>
-              <ActionMenu
-                items={[
-                  { label: "Export", onClick: exportSelected },
-                  ...(isAdmin ? [{ label: "Delete", onClick: deleteSelected, danger: true }] : []),
-                ]}
-              />
-            </div>
-          ) : (
-            <div style={{ display: "flex", gap: 8 }}>
-              <button className="bo-primary" type="button" onClick={() => setParams({ new: "1" })}>
-                <Icon name="plus" size={14} strokeWidth={3} />Raise Ticket
-              </button>
-            </div>
-          )}
-          <span />
-          <div>
-            {!grouping && (
-              <span className="bo-pager">
-                <select className="bo-select" aria-label="Records per page" value={perPage} onChange={(e) => { setPerPage(+e.target.value); setPage(0); }}>
-                  <option value={80}>80</option>
-                  <option value={200}>200</option>
-                </select>
-                <span className="bo-pager-count">{from}–{to} / {rows.length}</span>
-                <span className="bo-join">
-                  <button className="bo-icon-btn" type="button" aria-label="Previous page" disabled={page === 0} onClick={() => setPage((p) => p - 1)}><Icon name="prev" size={16} strokeWidth={2.5} /></button>
-                  <button className="bo-icon-btn" type="button" aria-label="Next page" disabled={page >= lastPage} onClick={() => setPage((p) => p + 1)}><Icon name="next" size={16} strokeWidth={2.5} /></button>
-                </span>
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="bo-body">
-        <div className="bo-table-wrap">
-          <table className="bo-table">
-            <thead>
-              <tr>
-                <th className="bo-th" style={{ width: 36 }}>
-                  <input className="bo-cb" type="checkbox" checked={allTicked} onChange={toggleAll} aria-label="Select all" />
-                </th>
-                {columns.map((c) => (
-                  <th
-                    key={c.key}
-                    className={`bo-th ${c.num ? "bo-num" : ""}`}
-                    data-sort
-                    aria-sort={sort?.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
-                    onClick={() => onSort(c.key)}
-                  >
-                    {c.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>{body}</tbody>
-          </table>
-        </div>
-      </div>
+        }
+        actions={[
+          { label: "Export", onClick: exportSelected },
+          ...(isAdmin ? [{ label: "Delete", onClick: deleteSelected, danger: true }] : []),
+        ]}
+        total={rows.length}
+        grouping={grouping}
+      />
+      <ListTable
+        list={list}
+        rows={rows}
+        columns={columns}
+        grouping={grouping}
+        onOpen={(t) => openRecord(t._id)}
+        rowLabel={(t) => t.ticket_id}
+        loading={loading}
+        loadingText="Loading tickets…"
+        error={loadError}
+        emptyText={tickets.length ? "No tickets match this search." : "No tickets yet."}
+      />
     </Frame>
   );
 }
 
-const crumbBtn = { border: 0, background: "none", padding: 0, font: "inherit", cursor: "pointer" };
 
 // Sidebar is global; this is the lime top bar with the module's sub-menus.
 function Frame({ mineOnly, children }) {
@@ -475,9 +318,6 @@ function Frame({ mineOnly, children }) {
   );
 }
 
-const Pill = ({ tone, children }) => <span className={`bo-pill ${tone || ""}`}>{children}</span>;
-const DateCell = ({ date, time }) =>
-  date ? <>{date}{time && <span className="bo-sub">{time}</span>}</> : <span className="bo-dash">—</span>;
 
 // Table columns. Numbers and dates right-aligned; the first column bold.
 const COLUMNS = [
@@ -536,182 +376,6 @@ const COLUMNS = [
   },
 ];
 
-// ── Search box with facets ────────────────────────────────────────────────
-function SearchBox({ view, setView, adminView }) {
-  const [text, setText] = useState("");
-  const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, setOpen);
-
-  const kpi = KPIS.find((k) => k.key === view.kpi);
-  const facets = [];
-  if (kpi && kpi.key !== "all") facets.push({ id: "kpi", icon: "filter", label: kpi.label, remove: (v) => ({ ...v, kpi: "all" }) });
-  FILTER_GROUPS.forEach((g) => {
-    const on = g.options.filter((o) => view.filters.includes(o.key));
-    if (on.length) facets.push({
-      id: `f-${g.key}`, icon: "filter", label: on.map((o) => o.label).join(" or "),
-      remove: (v) => ({ ...v, filters: v.filters.filter((f) => FILTER_OPTION[f]?.group !== g.key) }),
-    });
-  });
-  view.search.forEach((s, i) => facets.push({
-    id: `s-${i}`, icon: "search", label: `${s.field === "raisedBy" ? "Raised By" : "Ticket"}: ${s.value}`,
-    remove: (v) => ({ ...v, search: v.search.filter((_, j) => j !== i) }),
-  }));
-  const grp = GROUP_BYS.find((g) => g.key === view.groupBy);
-  if (grp) facets.push({ id: "g", icon: "groupBy", label: grp.label, remove: (v) => ({ ...v, groupBy: "" }) });
-
-  const options = [{ field: "all", label: "Ticket" }, ...(adminView ? [{ field: "raisedBy", label: "Raised By" }] : [])];
-  const add = (field) => {
-    const value = text.trim();
-    if (!value) return;
-    setView((v) => ({ ...v, search: [...v.search, { field, value }] }));
-    setText("");
-    setOpen(false);
-  };
-
-  return (
-    <label className="bo-search" ref={ref}>
-      <Icon name="search" />
-      {facets.map((f) => (
-        <span className="bo-facet" key={f.id}>
-          <span className="bo-facet-ic"><Icon name={f.icon} size={12} /></span>
-          {f.label}
-          <button type="button" aria-label={`Remove ${f.label}`} onClick={(e) => { e.preventDefault(); setView(f.remove); }}>×</button>
-        </span>
-      ))}
-      <input
-        type="search"
-        value={text}
-        placeholder={facets.length ? "" : adminView ? "Search ticket, title, description, raised by…" : "Search ticket, title, description…"}
-        aria-label="Search"
-        onChange={(e) => { setText(e.target.value); setOpen(!!e.target.value.trim()); }}
-        onFocus={() => setOpen(!!text.trim())}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); add("all"); }
-          if (e.key === "Backspace" && !text && facets.length) setView(facets[facets.length - 1].remove);
-        }}
-      />
-      {open && text.trim() && (
-        <div className="bo-suggest" role="listbox">
-          {options.map((o) => (
-            <button key={o.field} type="button" className="bo-dd-item" onClick={(e) => { e.preventDefault(); add(o.field); }}>
-              Search <b>{o.label}</b> for: <b>{text.trim()}</b>
-            </button>
-          ))}
-        </div>
-      )}
-    </label>
-  );
-}
-
-function MenuButton({ icon, label, children, iconStroke }) {
-  const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, setOpen);
-  return (
-    <div className="bo-dd-wrap" ref={ref}>
-      <button className="bo-seg" type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <Icon name={icon} size={14} strokeWidth={iconStroke || 2} />{label}<Caret />
-      </button>
-      {open && <div className="bo-dd" role="menu">{children(() => setOpen(false))}</div>}
-    </div>
-  );
-}
-
-function FiltersMenu({ view, setView }) {
-  const toggle = (key) => setView((v) => ({
-    ...v, filters: v.filters.includes(key) ? v.filters.filter((f) => f !== key) : [...v.filters, key],
-  }));
-  return (
-    <MenuButton icon="filter" label="Filters">
-      {() => FILTER_GROUPS.map((g, i) => (
-        <React.Fragment key={g.key}>
-          {i > 0 && <div className="bo-dd-sep" />}
-          {g.options.map((o) => (
-            <button key={o.key} type="button" className="bo-dd-item" role="menuitemcheckbox"
-              aria-checked={view.filters.includes(o.key)} onClick={() => toggle(o.key)}>
-              {o.label}
-            </button>
-          ))}
-        </React.Fragment>
-      ))}
-    </MenuButton>
-  );
-}
-
-function GroupByMenu({ view, setView, adminView }) {
-  return (
-    <MenuButton icon="groupBy" label="Group By" iconStroke={3}>
-      {(close) => GROUP_BYS.filter((g) => !g.adminOnly || adminView).map((g) => (
-        <button key={g.key} type="button" className="bo-dd-item" role="menuitemradio"
-          aria-checked={view.groupBy === g.key}
-          onClick={() => { setView((v) => ({ ...v, groupBy: v.groupBy === g.key ? "" : g.key })); close(); }}>
-          {g.label}
-        </button>
-      ))}
-    </MenuButton>
-  );
-}
-
-// Saved searches, kept in this browser per person.
-function FavoritesMenu({ view, setView, storageKey }) {
-  const [favs, setFavs] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(storageKey)) || []; } catch { return []; }
-  });
-  const [name, setName] = useState("");
-  const save = (list) => { setFavs(list); localStorage.setItem(storageKey, JSON.stringify(list)); };
-
-  return (
-    <MenuButton icon="star" label="Favorites">
-      {(close) => (
-        <>
-          {favs.map((f, i) => (
-            <div key={f.name} style={{ display: "flex", alignItems: "center" }}>
-              <button type="button" className="bo-dd-item" onClick={() => { setView({ ...BLANK_VIEW, ...f.view }); close(); }}>{f.name}</button>
-              <button type="button" aria-label={`Delete ${f.name}`} onClick={() => save(favs.filter((_, j) => j !== i))}
-                style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "0 14px", fontSize: 16 }}>×</button>
-            </div>
-          ))}
-          {favs.length > 0 && <div className="bo-dd-sep" />}
-          <div className="bo-dd-head">Save Current Search</div>
-          <form className="bo-dd-input" onSubmit={(e) => {
-            e.preventDefault();
-            const n = name.trim();
-            if (!n) return;
-            save([...favs.filter((f) => f.name !== n), { name: n, view }]);
-            setName("");
-            close();
-          }}>
-            <input className="bo-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Favorite name" />
-            <button className="bo-primary" type="submit" disabled={!name.trim()}>Save</button>
-          </form>
-        </>
-      )}
-    </MenuButton>
-  );
-}
-
-function ActionMenu({ items, label = "Action" }) {
-  const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, setOpen);
-  if (!items.length) return null;
-  return (
-    <div className="bo-dd-wrap" ref={ref}>
-      <button className="bo-seg solo" type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {label}<Caret />
-      </button>
-      {open && (
-        <div className="bo-dd" role="menu">
-          {items.map((it) => (
-            <button key={it.label} type="button" className="bo-dd-item" role="menuitem"
-              style={it.danger ? { color: "var(--danger)" } : undefined}
-              onClick={() => { setOpen(false); it.onClick(); }}>
-              {it.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
 
 // ── Record page (FormPageTemplate) ────────────────────────────────────────
 function TicketRecord({ ticket, loading, listName, isAdmin, authHeaders, position, onPrev, onNext, onBack, onChanged, onDeleted }) {
@@ -740,20 +404,10 @@ function TicketRecord({ ticket, loading, listName, isAdmin, authHeaders, positio
   }, [id]);
 
   const panel = (actions) => (
-    <div className="bo-panel" style={{ gap: 14 }}>
-      <div className="bo-prow" style={{ minHeight: 32, gap: 14 }}>
-        <span className="bo-rec-pager" role="group" aria-label="Record pager">
-          <button type="button" aria-label="Previous record" disabled={!position || position.index === 0} onClick={onPrev}><Icon name="prev" size={16} strokeWidth={2.5} /></button>
-          <span>{position ? `${position.index + 1}/${position.total}` : "—"}</span>
-          <button type="button" aria-label="Next record" disabled={!position || position.index >= position.total - 1} onClick={onNext}><Icon name="next" size={16} strokeWidth={2.5} /></button>
-        </span>
-        <h1 className="bo-h1" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-          <button type="button" className="bo-crumb" onClick={onBack} style={crumbBtn}>{listName}</button>{" "}
-          <span className="bo-crumb-sep">/</span> {ticket ? ticket.ticket_id : "Ticket"}
-        </h1>
-      </div>
-      <div className="bo-prow bo-prow-actions">{actions}</div>
-    </div>
+    <RecordPanel position={position} onPrev={onPrev} onNext={onNext} listName={listName} onBack={onBack}
+      recordName={ticket ? ticket.ticket_id : "Ticket"}>
+      {actions}
+    </RecordPanel>
   );
 
   if (!ticket) {
@@ -844,7 +498,7 @@ function TicketRecord({ ticket, loading, listName, isAdmin, authHeaders, positio
           </div>
           <div className="bo-segs">
             <button className="bo-seg" type="button" style={{ height: 28 }} onClick={() => window.print()}>Print</button>
-            {isAdmin && <ActionMenuSeg items={[{ label: "Delete", onClick: deleteTicket, danger: true }]} />}
+            {isAdmin && <ActionMenu seg items={[{ label: "Delete", onClick: deleteTicket, danger: true }]} />}
           </div>
           <span />
         </>
@@ -1022,26 +676,3 @@ function TicketRecord({ ticket, loading, listName, isAdmin, authHeaders, positio
   );
 }
 
-// The Action button joined to Print in the record panel.
-function ActionMenuSeg({ items }) {
-  const [open, setOpen] = useState(false);
-  const ref = useDismiss(open, setOpen);
-  return (
-    <div className="bo-dd-wrap" ref={ref}>
-      <button className="bo-seg" type="button" style={{ height: 28 }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        Action<Caret />
-      </button>
-      {open && (
-        <div className="bo-dd" role="menu">
-          {items.map((it) => (
-            <button key={it.label} type="button" className="bo-dd-item" role="menuitem"
-              style={it.danger ? { color: "var(--danger)" } : undefined}
-              onClick={() => { setOpen(false); it.onClick(); }}>
-              {it.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}

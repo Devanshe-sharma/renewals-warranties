@@ -1,76 +1,24 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import Navbar, { NavbarButton } from "../../components/navbar";
-import Modal from "../../components/Modal";
 import { UserContext } from "../../context/UserContext";
+import TravelRequestForm from "./TravelRequestForm";
 import { API, travelApi, errorMessage, fmtDate, fmtDateTime, fmtDue, modeText } from "./travelStore";
+import TopBar from "../../bo/TopBar";
+import Icon from "../../bo/icons";
 import {
-  StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
-  matchesSearch, inDateRange, uniqueValues,
-} from "../../components/ListControls";
+  Pill, DateCell, filterRows, includesText, sortRows, useListState, ListPanel, ListTable,
+  RecordPanel, downloadCsv,
+} from "../../bo/ListKit";
+import "../../bo/bo.css";
 
-// Requests from before per-mode notice rules (Dec 2026) were all 1 month.
-const ruleText = (t) => t.noticeRule || "1 month before departure";
+// Travel Management, built on the Brisk Olive norm (like Tickets):
+//   /travel?tab=mine|approvals|admin|all   list page per sub-menu
+//   /travel?tab=…&trip=ID                  record page
+//   /travel?new=1                          new travel request
+//   /travel?tab=scores                     employee and admin scores
+// The emails link to /travel?tab=…, so those URLs must keep working.
 
-const STATUSES = ["Pending Manager Approval", "Rejected by Manager", "Pending Admin Booking", "Booked", "Cancelled by Admin"];
-
-// Summary cards double as quick filters (combined with the dropdowns below).
-const QUICK_FILTERS = {
-  all: () => true,
-  pendingMgr: (t) => t.status === "Pending Manager Approval",
-  pendingAdm: (t) => t.status === "Pending Admin Booking",
-  overdueAdm: (t) => t.status === "Pending Admin Booking" && t.adminDelayDays > 0,
-  booked: (t) => t.status === "Booked",
-  closed: (t) => t.status === "Rejected by Manager" || t.status === "Cancelled by Admin",
-  late: (t) => t.employeeScore < 0,
-  escalated: (t) => !!(t.managerEscalatedAt || t.adminEscalatedAt),
-};
-
-const money = (n) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
-
-const STATUS_COLORS = {
-  good: { background: "#DCFCE7", color: "#166534" },
-  bad: { background: "#FEE2E2", color: "#991B1B" },
-  pending: { background: "#FEF3C7", color: "#92400E" },
-  info: { background: "#DBEAFE", color: "#1E40AF" },
-};
-const statusKind = (s) =>
-  s === "Booked" ? "good" : s?.startsWith("Rejected") || s?.startsWith("Cancelled") ? "bad" : s === "Pending Manager Approval" ? "pending" : "info";
-
-function Badge({ children, kind }) {
-  return (
-    <span style={{ ...STATUS_COLORS[kind], display: "inline-block", borderRadius: 99, padding: "3px 10px", fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>
-      {children}
-    </span>
-  );
-}
-
-const Score = ({ value }) =>
-  value < 0 ? <b style={{ color: "#b91c1c" }}>{value}</b> : <span style={{ color: "#6b7280" }}>0</span>;
-
-const s = {
-  tabs: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14, borderBottom: "1px solid #e5e7eb" },
-  tab: (active) => ({
-    border: 0, background: "none", padding: "10px 14px", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
-    color: active ? "#1976d2" : "#4b5563", borderBottom: `2px solid ${active ? "#1976d2" : "transparent"}`, marginBottom: -1,
-  }),
-  count: { marginLeft: 6, background: "#ef4444", color: "#fff", borderRadius: 99, padding: "1px 7px", fontSize: 11 },
-  panel: { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 14, padding: "clamp(12px, 3vw, 20px)", boxShadow: "0 4px 16px rgba(0,0,0,0.04)" },
-  input: { flex: 1, minWidth: 0, border: "1px solid #d1d5db", borderRadius: 8, padding: "9px 11px", fontSize: 14, fontFamily: "inherit", background: "#fff", outline: "none", width: "100%", boxSizing: "border-box" },
-  tableWrap: { overflowX: "auto", border: "1px solid #e5e7eb", borderRadius: 10 },
-  // No inline min-width: it would beat the stacked-table reset on phones. The
-  // wide-screen min-width lives in the <style> block (.travel-table).
-  table: { width: "100%", borderCollapse: "collapse" },
-  th: { textAlign: "left", padding: "10px 12px", background: "#f9fafb", color: "#4b5563", fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.3, borderBottom: "1px solid #e5e7eb", whiteSpace: "nowrap" },
-  td: { padding: "10px 12px", fontSize: 13, color: "#1f2937", borderBottom: "1px solid #f3f4f6", verticalAlign: "top" },
-  sub: { fontSize: 11, color: "#6b7280", marginTop: 2 },
-  empty: { padding: 32, textAlign: "center", color: "#6b7280" },
-  error: { background: "#fef2f2", color: "#b91c1c", border: "1px solid #fecaca", borderRadius: 8, padding: "10px 12px", marginBottom: 12, fontSize: 13 },
-  btn: (bg, color = "#fff") => ({ background: bg, color, border: 0, borderRadius: 6, padding: "6px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }),
-  label: { fontSize: 12, fontWeight: 700, color: "#374151", display: "block", margin: "12px 0 5px" },
-};
-
-const TAB_LABELS = {
+const TABS = {
   mine: "My Requests",
   approvals: "Pending My Approval",
   admin: "Admin Booking Queue",
@@ -78,33 +26,238 @@ const TAB_LABELS = {
   scores: "Scores",
 };
 
-export default function TravelManagementPage({ onNew }) {
-  const { token } = useContext(UserContext);
+const STATUSES = ["Pending Manager Approval", "Pending Admin Booking", "Booked", "Rejected by Manager", "Cancelled by Admin"];
+const STATUS_TONE = {
+  "Pending Manager Approval": "warning",
+  "Pending Admin Booking": "info",
+  Booked: "success",
+  "Rejected by Manager": "danger",
+  "Cancelled by Admin": "",
+};
+const STAGES = ["Manager Approval", "Admin Booking", "Booked"];
+const stageOf = (status) =>
+  status === "Booked" ? 2 : status === "Pending Admin Booking" || status === "Cancelled by Admin" ? 1 : 0;
+
+// ── Formats ───────────────────────────────────────────────────────────────
+const money = (n) => (n == null || n === "" ? "—" : "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN"));
+const minus = (n) => (n < 0 ? `−${Math.abs(n)}` : String(n ?? 0));
+const days = (n) => `${n} day${n === 1 ? "" : "s"}`;
+const ymdIST = (d = new Date()) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const slotName = (slot) => (slot || "").split(" (")[0];
+const monthOf = (ymd) => (ymd ? fmtDate(ymd).replace(/^\d+\s/, "") : "No Date");
+// Requests from before per-mode notice rules (Dec 2026) were all 1 month.
+const ruleText = (t) => t.noticeRule || "1 month before departure";
+
+// Admin booking, as the norm's general statuses (Done / Not Yet Due / Due /
+// Overdue). null while the request isn't with Admin.
+function booking(t) {
+  const late = t.adminDelayDays > 0;
+  const lateNote = late
+    ? `${days(t.adminDelayDays)} late · ${t.shortNotice ? "Not scored" : minus(t.adminScore ?? -t.adminDelayDays)}`
+    : "";
+  if (t.status === "Booked") return { key: late ? "late" : "inTime", word: "Done", tone: "success", note: late ? lateNote : "In time" };
+  if (t.status === "Pending Admin Booking") {
+    if (late) return { key: "overdue", word: "Overdue", tone: "danger", note: lateNote };
+    if (t.adminDueAt && ymdIST(t.adminDueAt) <= ymdIST()) return { key: "due", word: "Due", tone: "info", note: "" };
+    return { key: "notDue", word: "Not Yet Due", tone: "", note: "" };
+  }
+  return null;
+}
+
+// The employee's notice: on time, late (scored), or a mode with no rule.
+function notice(t) {
+  if (!t.noticeDeadline) return { key: "none", word: "Not Scored", tone: "", note: "" };
+  if (t.noticeLateDays > 0) return { key: "late", word: "Late", tone: "warning", note: `${days(t.noticeLateDays)} · ${minus(t.employeeScore)}` };
+  return { key: "onTime", word: "On Time", tone: "success", note: "" };
+}
+
+// Default order: whatever needs action first (booking overdue, due, awaiting
+// the manager, booking not yet due), then newest first.
+const actionRank = (t) => {
+  const b = booking(t);
+  if (b?.key === "overdue") return 0;
+  if (b?.key === "due") return 1;
+  if (t.status === "Pending Manager Approval") return 2;
+  if (b?.key === "notDue") return 3;
+  return 4;
+};
+const byAction = (a, b) => actionRank(a) - actionRank(b) || new Date(b.createdAt) - new Date(a.createdAt);
+
+// ── KPI chips, filters, group by ──────────────────────────────────────────
+const isStatus = (s) => (t) => t.status === s;
+const KPIS = [
+  { key: "all", label: "Total", test: () => true },
+  { key: "pendingMgr", label: "Awaiting Manager", tone: "warning", test: isStatus("Pending Manager Approval") },
+  { key: "pendingAdm", label: "Awaiting Booking", tone: "info", test: isStatus("Pending Admin Booking") },
+  { key: "overdue", label: "Booking Overdue", tone: "danger", test: (t) => booking(t)?.key === "overdue" },
+  { key: "booked", label: "Booked", tone: "success", test: isStatus("Booked") },
+  { key: "late", label: "Late Requests", tone: "warning", test: (t) => t.noticeLateDays > 0 },
+];
+
+const monthOffset = (ymd, n) => {
+  const d = new Date(`${ymdIST()}T00:00:00Z`);
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return ymd?.slice(0, 7) === d.toISOString().slice(0, 7);
+};
+const isMode = (...modes) => (t) => modes.includes(t.outMode);
+const FILTER_GROUPS = [
+  { key: "status", label: "Status", options: STATUSES.map((s) => ({ key: `s:${s}`, label: s, test: isStatus(s) })) },
+  {
+    key: "mode", label: "Mode", options: [
+      { key: "m:flight", label: "Flight", test: isMode("Flight") },
+      { key: "m:train", label: "Train", test: isMode("Train") },
+      { key: "m:bus", label: "Bus", test: isMode("Bus") },
+      { key: "m:company", label: "Company Car", test: isMode("Company Car") },
+      { key: "m:hired", label: "Hired Car", test: isMode("Hired Car", "Hired Cab") },
+      { key: "m:own", label: "Own Vehicle", test: isMode("Own Vehicle") },
+      { key: "m:other", label: "Other", test: isMode("Other") },
+    ],
+  },
+  {
+    key: "notice", label: "Notice", options: [
+      { key: "n:onTime", label: "Requested On Time", test: (t) => notice(t).key === "onTime" },
+      { key: "n:late", label: "Requested Late", test: (t) => notice(t).key === "late" },
+      { key: "n:none", label: "Not Scored", test: (t) => notice(t).key === "none" },
+      { key: "n:escalated", label: "Escalated", test: (t) => !!(t.managerEscalatedAt || t.adminEscalatedAt) },
+    ],
+  },
+  {
+    key: "departure", label: "Departure", options: [
+      { key: "d:upcoming", label: "Upcoming", test: (t) => (t.outDate || "") >= ymdIST() },
+      { key: "d:month", label: "Departing This Month", test: (t) => monthOffset(t.outDate, 0) },
+      { key: "d:next", label: "Departing Next Month", test: (t) => monthOffset(t.outDate, 1) },
+      { key: "d:past", label: "Already Departed", test: (t) => !!t.outDate && t.outDate < ymdIST() },
+    ],
+  },
+  {
+    key: "needs", label: "Needs", options: [
+      { key: "x:hotel", label: "Hotel Required", test: (t) => t.hotel === "Yes" },
+      { key: "x:return", label: "Return Journey", test: (t) => t.returnRequired === "Yes" },
+      { key: "x:petty", label: "Petty Cash", test: (t) => t.pettyCash === "Yes" },
+      { key: "x:event", label: "Linked to an Event", test: (t) => !!t.eventName },
+    ],
+  },
+];
+
+const GROUP_BYS = [
+  { key: "status", label: "Status", value: (t) => t.status },
+  { key: "booking", label: "Booking", value: (t) => booking(t)?.word || "Not With Admin" },
+  { key: "manager", label: "Approving Manager", value: (t) => t.manager || "Not Set" },
+  { key: "employee", label: "Employee", value: (t) => t.employee || "Not Set", notMine: true },
+  { key: "dept", label: "Department", value: (t) => t.dept || "Not Set" },
+  { key: "mode", label: "Mode", value: (t) => (t.outMode === "Hired Cab" ? "Hired Car" : t.outMode || "Not Set") },
+  { key: "category", label: "Category", value: (t) => t.category || "Not Set" },
+  { key: "month", label: "Departure Month", value: (t) => monthOf(t.outDate) },
+];
+
+const SEARCH_FIELDS = [
+  { field: "all", label: "Travel Request" },
+  { field: "employee", label: "Employee" },
+  { field: "route", label: "City" },
+  { field: "manager", label: "Approving Manager" },
+];
+const searchMatch = (t, field, q) => {
+  const travellers = [t.employee, t.empid, ...(t.coTravellers || [])];
+  if (field === "employee") return includesText(q, ...travellers);
+  if (field === "route") return includesText(q, t.from, t.to, t.returnFrom, t.returnTo, t.hotelAddress);
+  if (field === "manager") return includesText(q, t.manager, t.managerEmail);
+  return includesText(q, t.travel_id, ...travellers, t.dept, t.from, t.to, t.manager, t.eventName, t.purpose);
+};
+
+// ── Table columns ─────────────────────────────────────────────────────────
+const idNumber = (t) => +((t.travel_id || "").match(/(\d+)$/) || [])[1] || 0;
+const COLUMNS = [
+  {
+    key: "id", label: "Travel ID", sortValue: idNumber,
+    cell: (t) => <span className="bo-strong">{t.travel_id}</span>,
+  },
+  {
+    key: "employee", label: "Employee", sortValue: (t) => (t.employee || "").toLowerCase(),
+    cell: (t) => (
+      <>
+        {t.employee}
+        {t.coTravellers?.length > 0
+          ? <span className="bo-sub" title={t.coTravellers.join(", ")}>+ {t.coTravellers.length} more</span>
+          : t.empid && <span className="bo-sub">{t.empid}</span>}
+      </>
+    ),
+  },
+  {
+    key: "route", label: "Route", sortValue: (t) => `${t.from} ${t.to}`.toLowerCase(),
+    cell: (t) => <>{t.from} → {t.to}<span className="bo-sub">{modeText(t.outMode, t.outModeOther)}</span></>,
+  },
+  {
+    key: "departure", label: "Departure", num: true, className: "bo-num", sortValue: (t) => t.outDate || "",
+    cell: (t) => <DateCell date={t.outDate && fmtDate(t.outDate)} time={[slotName(t.outTime), t.bookingType === "Tatkal" && "Tatkal"].filter(Boolean).join(" · ")} />,
+  },
+  {
+    key: "return", label: "Return", num: true, className: "bo-num", sortValue: (t) => (t.returnRequired === "Yes" ? t.returnDate || "" : ""),
+    cell: (t) => <DateCell date={t.returnRequired === "Yes" && t.returnDate ? fmtDate(t.returnDate) : ""} time={t.returnRequired === "Yes" ? slotName(t.returnTime) : ""} />,
+  },
+  {
+    key: "estimate", label: "Est. Cost", num: true, className: "bo-num", sortValue: (t) => +t.estimate || 0,
+    cell: (t) => (
+      <>
+        {money(t.estimate)}
+        {t.bookingCost != null && (
+          <span className={`bo-sub${t.bookingCost > t.estimate ? " bo-neg" : ""}`}>Actual {money(t.bookingCost)}</span>
+        )}
+      </>
+    ),
+  },
+  {
+    key: "manager", label: "Approving Manager", sortValue: (t) => (t.manager || "").toLowerCase(),
+    cell: (t) => t.manager || <span className="bo-dash">—</span>,
+  },
+  {
+    key: "status", label: "Status", sortValue: (t) => STATUSES.indexOf(t.status),
+    cell: (t) => <Pill tone={STATUS_TONE[t.status]}>{t.status}</Pill>,
+  },
+  {
+    key: "booking", label: "Booking", sortValue: actionRank,
+    cell: (t) => {
+      const b = booking(t);
+      return b ? <><Pill tone={b.tone}>{b.word}</Pill>{b.note && <span className="bo-note">{b.note}</span>}</> : <span className="bo-dash">—</span>;
+    },
+  },
+  {
+    key: "notice", label: "Notice", sortValue: (t) => t.employeeScore || 0,
+    cell: (t) => { const n = notice(t); return <><Pill tone={n.tone}>{n.word}</Pill>{n.note && <span className="bo-note">{n.note}</span>}</>; },
+  },
+  {
+    key: "requested", label: "Requested On", num: true, className: "bo-num", sortValue: (t) => +new Date(t.createdAt),
+    cell: (t) => <DateCell date={fmtDate(t.createdAt)} time={fmtDateTime(t.createdAt).split(", ")[1]} />,
+  },
+];
+
+const EMPTY_TEXT = {
+  mine: "No travel requests yet.",
+  approvals: "Nothing waiting for your approval.",
+  admin: "No requests in the booking queue.",
+  all: "No travel requests yet.",
+};
+
+export default function TravelManagementPage() {
+  const { user, token } = useContext(UserContext);
   const [params, setParams] = useSearchParams();
-  const tab = TAB_LABELS[params.get("tab")] ? params.get("tab") : "mine";
-  const setTab = (t) => setParams({ tab: t });
+  const tab = TABS[params.get("tab")] ? params.get("tab") : "mine";
+  const tripId = params.get("trip");
+  const isNew = params.get("new") === "1";
+  const go = (extra = {}) => setParams({ ...(tab !== "mine" ? { tab } : {}), ...extra });
 
   const [rows, setRows] = useState([]);
+  const [me, setMe] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isApprover, setIsApprover] = useState(false);
+  const [pendingCounts, setPendingCounts] = useState({ approvals: 0, admin: 0 });
+  const [scores, setScores] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
-  const [quick, setQuick] = useState("all"); // key of QUICK_FILTERS
-  const [managerF, setManagerF] = useState("all");
-  const [deptF, setDeptF] = useState("all");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [pendingCounts, setPendingCounts] = useState({ approvals: 0, admin: 0 });
-  // Has anyone ever picked me as their approving manager? Only then do I
-  // get the "Pending My Approval" tab.
-  const [isApprover, setIsApprover] = useState(false);
-  const [scores, setScores] = useState(null);
-  const [action, setAction] = useState(null); // { kind: 'manager'|'admin', trip }
-  const [detail, setDetail] = useState(null); // trip shown in the details popup
+  const list = useListState([tab]);
+  const { view, sort, selected, reset } = list;
 
   const load = useCallback(async () => {
-    setLoading(true);
     setError("");
     if (tab === "scores") {
       const r = await travelApi(token, "/scores");
@@ -115,398 +268,436 @@ export default function TravelManagementPage({ onNew }) {
       if (r.ok) {
         setRows(r.data.data);
         setIsAdmin(r.data.isAdmin);
+        setMe(r.data.me || "");
       } else setError(errorMessage(r, "Could not load travel requests"));
     }
-    // Badge counts for the action tabs.
+    // Counts for the action sub-menus.
     const [a, b] = await Promise.all([travelApi(token, "/requests?tab=approvals"), travelApi(token, "/requests?tab=admin")]);
     if (a.ok) {
       setIsAdmin(a.data.isAdmin);
+      setMe(a.data.me || "");
+      // Has anyone ever picked me as their approving manager? Only then do I
+      // get "Pending My Approval".
       setIsApprover(a.data.data.length > 0);
     }
     setPendingCounts({
-      approvals: a.ok ? a.data.data.filter((t) => t.status === "Pending Manager Approval").length : 0,
-      admin: b.ok ? b.data.data.filter((t) => t.status === "Pending Admin Booking").length : 0,
+      approvals: a.ok ? a.data.data.filter(isStatus("Pending Manager Approval")).length : 0,
+      admin: b.ok ? b.data.data.filter(isStatus("Pending Admin Booking")).length : 0,
     });
     setLoading(false);
   }, [tab, token]);
 
-  useEffect(() => { load(); }, [load]);
-
-  const clearFilters = () => {
-    setSearch("");
-    setStatus("all");
-    setQuick("all");
-    setManagerF("all");
-    setDeptF("all");
-    setDateFrom("");
-    setDateTo("");
-  };
-  const anyFilter = !!search || status !== "all" || quick !== "all" || managerF !== "all" || deptF !== "all" || !!dateFrom || !!dateTo;
-
-  // Each tab loads a different set of rows, so start each tab unfiltered.
+  useEffect(() => { setLoading(true); load(); }, [load]);
+  // Each sub-menu loads a different set of rows, so each starts unfiltered.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { clearFilters(); }, [tab]);
+  useEffect(() => { reset(); }, [tab]);
 
-  const list = useMemo(() => {
-    const quickFn = QUICK_FILTERS[quick] || QUICK_FILTERS.all;
-    return rows.filter(
-      (t) =>
-        quickFn(t) &&
-        (status === "all" || t.status === status) &&
-        (managerF === "all" || t.manager === managerF) &&
-        (deptF === "all" || t.dept === deptF) &&
-        inDateRange(t.outDate, dateFrom, dateTo) &&
-        matchesSearch(search, t.travel_id, t.employee, (t.coTravellers || []).join(" "), t.empid, t.dept, t.from, t.to, t.manager, t.eventName)
-    );
-  }, [rows, search, status, quick, managerF, deptF, dateFrom, dateTo]);
-
-  const managerOptions = useMemo(() => uniqueValues(rows, "manager"), [rows]);
-  const deptOptions = useMemo(() => uniqueValues(rows, "dept"), [rows]);
-
-  const countOf = (key) => rows.filter(QUICK_FILTERS[key]).length;
-  const totalEstimate = rows.reduce((a, t) => a + (+t.estimate || 0), 0);
-  const statCards = [
-    { key: "all", label: "Requests", value: rows.length, accent: "#6B7280", sub: `Est. travel cost ${money(totalEstimate)}` },
-    { key: "pendingMgr", label: "Awaiting Manager", value: countOf("pendingMgr"), accent: "#D97706" },
-    { key: "pendingAdm", label: "Awaiting Admin Booking", value: countOf("pendingAdm"), accent: "#2563EB" },
-    { key: "overdueAdm", label: "Booking Overdue", value: countOf("overdueAdm"), accent: "#DC2626" },
-    { key: "booked", label: "Booked", value: countOf("booked"), accent: "#16A34A" },
-    // Rejected/Cancelled, Late and Escalated are left off to keep one compact
-    // row; rejected/cancelled is still in the Status filter.
-  ];
-
-  // Employees see only their own requests (plus approvals, if they're
-  // someone's approving manager). Admin and Management see everything.
-  const visibleTabs = isAdmin
-    ? ["mine", "approvals", "admin", "all", "scores"]
-    : ["mine", ...(isApprover ? ["approvals"] : [])];
-
-  // Someone without access landed on a hidden tab (old link) — back to theirs.
+  // Employees see their own requests (plus approvals, if they're someone's
+  // approving manager). Admin and Management see everything.
+  const visibleTabs = isAdmin ? Object.keys(TABS) : ["mine", ...(isApprover ? ["approvals"] : [])];
   useEffect(() => {
-    if (!loading && !visibleTabs.includes(tab)) setTab("mine");
+    // Someone without access landed on a hidden tab (old link): back to theirs.
+    if (!loading && !visibleTabs.includes(tab)) setParams({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, isAdmin, isApprover, tab]);
 
-  return (
-    <div style={{ paddingTop: 56 }}>
-      <Navbar
-        title="Travel Management"
-        subtitle="Travel requests, approvals and bookings"
-        breadcrumb={[{ label: "Travel Management" }]}
-        actions={<NavbarButton onClick={onNew} icon="+" label="New Travel Request" />}
+  const groupBys = GROUP_BYS.filter((g) => !(g.notMine && tab === "mine"));
+  const filtered = useMemo(
+    () => sortRows(filterRows(rows, view, { kpis: KPIS, filterGroups: FILTER_GROUPS, searchMatch }), sort, COLUMNS, byAction),
+    [rows, view, sort]
+  );
+  const counts = useMemo(() => Object.fromEntries(KPIS.map((k) => [k.key, rows.filter(k.test).length])), [rows]);
+
+  const count = (n) => (n > 0 ? <span className="bo-count">{n}</span> : null);
+  const frame = (children) => (
+    <div className="bo bo-page">
+      <TopBar
+        menus={visibleTabs.map((k) => ({
+          to: k === "mine" ? "/travel" : `/travel?tab=${k}`,
+          active: !isNew && tab === k,
+          label: <>{TABS[k]}{k === "approvals" && count(pendingCounts.approvals)}{k === "admin" && count(pendingCounts.admin)}</>,
+        }))}
       />
+      {children}
+    </div>
+  );
 
-      <div className="rw-page">
-        <div style={s.tabs}>
-          {visibleTabs.map((t) => (
-            <button key={t} style={s.tab(tab === t)} onClick={() => setTab(t)}>
-              {TAB_LABELS[t]}
-              {t === "approvals" && pendingCounts.approvals > 0 && <span style={s.count}>{pendingCounts.approvals}</span>}
-              {t === "admin" && pendingCounts.admin > 0 && <span style={s.count}>{pendingCounts.admin}</span>}
-            </button>
-          ))}
+  // ── New request ────────────────────────────────────────────────────────
+  if (isNew) {
+    return frame(
+      <>
+        <RecordPanel listName={TABS[tab]} onBack={() => go()} recordName="New" />
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <TravelRequestForm
+              onSave={(trip) => { load().then(() => setParams(trip?._id ? { trip: trip._id } : {})); }}
+              onCancel={() => go()}
+            />
+          </article>
         </div>
-
-        {error && <div style={s.error}>{error}</div>}
-
-        {tab === "scores" ? (
-          <ScoresView scores={scores} loading={loading} />
-        ) : (
-          <>
-            <StatCards cards={statCards} active={quick} onSelect={setQuick} />
-
-            <FilterBar onClear={clearFilters} showClear={anyFilter}>
-              <SearchInput value={search} onChange={setSearch} placeholder="Search Travel ID, employee, department, city, event..." />
-              <FilterSelect value={status} onChange={setStatus} allLabel="All Statuses" options={STATUSES} />
-              <FilterSelect value={managerF} onChange={setManagerF} allLabel="All Managers" options={managerOptions} />
-              <FilterSelect value={deptF} onChange={setDeptF} allLabel="All Departments" options={deptOptions} />
-              <DateRangeFilter
-                label="Travel date"
-                from={dateFrom}
-                to={dateTo}
-                onChange={(f, t) => { setDateFrom(f); setDateTo(t); }}
-              />
-            </FilterBar>
-
-            <section style={s.panel}>
-              {loading
-                ? <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>Loading...</div>
-                : <ResultCount shown={list.length} total={rows.length} noun="requests" />}
-
-              <div className="rw-table-wrap" style={s.tableWrap}>
-                {/* Category, Department, Hotel and Requested On hide on laptops;
-                    Return, Estimate and Notice on tablets (all still in
-                    the details modal); on phones each row becomes a card.
-                    Multi-line cells wrap their content in one <div> so it stays
-                    stacked when the cell turns into a flex "label value" line. */}
-                <table className="rw-stack-table travel-table" style={s.table}>
-                  <thead>
-                    <tr>
-                      {[
-                        ["Travel ID"], ["Employee"], ["Category", "rw-col-lg"], ["Department", "rw-col-lg"],
-                        ["Route"], ["Departure"], ["Return", "rw-col-md"], ["Hotel", "rw-col-lg"],
-                        ["Est. Travel Cost", "rw-col-md"], ["Notice", "rw-col-md"], ["Approving Manager"],
-                        ["Status"], ["Admin Booking"], ["Requested On", "rw-col-lg"], ["Action"],
-                      ].map(([h, cls]) => (
-                        <th key={h} className={cls} style={s.th}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((t) => (
-                      <tr key={t._id} className="travel-row" title="Click to view full details" onClick={() => setDetail(t)}>
-                        <td data-label="Travel ID" style={{ ...s.td, fontWeight: 700, whiteSpace: "nowrap" }}>{t.travel_id}</td>
-                        <td data-label="Employee" style={s.td}>
-                          <div>
-                            {t.employee}{t.empid && <div style={s.sub}>{t.empid}</div>}
-                            {t.coTravellers?.length > 0 && (
-                              <div style={s.sub} title={t.coTravellers.join(", ")}>+ {t.coTravellers.length} more: {t.coTravellers.join(", ")}</div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="rw-col-lg" data-label="Category" style={{ ...s.td, whiteSpace: "nowrap" }}><div>{t.category || "—"}{t.designation && <div style={s.sub}>{t.designation}</div>}</div></td>
-                        <td className="rw-col-lg" data-label="Department" style={s.td}>{t.dept}</td>
-                        <td data-label="Route" style={s.td}>{t.from} → {t.to}</td>
-                        <td data-label="Departure" style={{ ...s.td, whiteSpace: "nowrap" }}>
-                          <div>
-                            {fmtDate(t.outDate)}
-                            {t.outTime && <div style={s.sub}>{t.outTime}</div>}
-                            {t.bookingType === "Tatkal" && <div style={s.sub}>Tatkal</div>}
-                          </div>
-                        </td>
-                        <td className="rw-col-md" data-label="Return" style={{ ...s.td, whiteSpace: "nowrap" }}>
-                          {t.returnRequired === "Yes" ? <div>{fmtDate(t.returnDate)}<div style={s.sub}>{modeText(t.returnMode, t.returnModeOther)}</div></div> : <span style={s.sub}>Not required</span>}
-                        </td>
-                        <td className="rw-col-lg" data-label="Hotel" style={s.td}>
-                          {t.hotel === "Yes" ? <div>{t.hotelAddress || "—"}<div style={s.sub}>{fmtDate(t.checkin)} – {fmtDate(t.checkout)}</div></div> : <span style={s.sub}>Not required</span>}
-                        </td>
-                        <td className="rw-col-md" data-label="Est. Travel Cost" style={{ ...s.td, whiteSpace: "nowrap" }}>
-                          <div>
-                            {money(t.estimate)}
-                            {t.bookingCost != null && (
-                              <div style={{ ...s.sub, color: t.bookingCost > t.estimate ? "#b91c1c" : "#166534" }}>Actual {money(t.bookingCost)}</div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="rw-col-md" data-label="Notice" style={s.td}>
-                          <div>
-                            <div style={{ whiteSpace: "nowrap" }}>{t.noticeLateDays > 0 ? `${t.noticeLateDays} day(s) late` : t.noticeDeadline ? "On time" : "—"}</div>
-                            {t.noticeDeadline && <div style={s.sub}>Due by {fmtDue(t.noticeDeadline)}</div>}
-                            <div style={s.sub}>Score: <Score value={t.employeeScore} /></div>
-                            {t.eventName && <div style={s.sub}>{t.eventName}</div>}
-                          </div>
-                        </td>
-                        <td data-label="Manager" style={s.td}>
-                          <div>
-                            {t.manager || "—"}
-                            {t.managerActionAt && <div style={s.sub}>{t.status === "Rejected by Manager" ? "Rejected" : "Approved"} {fmtDateTime(t.managerActionAt)}</div>}
-                            {t.managerRemarks && <div style={s.sub}>“{t.managerRemarks}”</div>}
-                            {t.managerEscalatedAt && <div style={{ ...s.sub, color: "#b91c1c" }}>Escalated</div>}
-                          </div>
-                        </td>
-                        <td data-label="Status" style={s.td}><Badge kind={statusKind(t.status)}>{t.status}</Badge></td>
-                        <td data-label="Admin Booking" style={s.td}>
-                          {t.adminDueAt ? (
-                            <div>
-                              <div style={{ whiteSpace: "nowrap" }}>Due {fmtDateTime(t.adminDueAt)}</div>
-                              {t.adminActionAt && <div style={s.sub}>{t.status === "Booked" ? "Booked" : "Closed"} {fmtDateTime(t.adminActionAt)}</div>}
-                              {t.adminDelayDays > 0 && <div style={{ ...s.sub, color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · {t.shortNotice ? "short notice, not scored" : `score ${t.adminScore}`}</div>}
-                              {t.adminEscalatedAt && <div style={{ ...s.sub, color: "#b91c1c" }}>Escalated</div>}
-                              {t.bookingDetails && <div style={s.sub}>{t.bookingDetails}</div>}
-                              {(t.bookingAttachments || []).map((a) => (
-                                <div key={a.url} style={s.sub}>
-                                  📎 <a href={`${API}${a.url}`} target="_blank" rel="noreferrer" style={{ color: "#1976d2" }} onClick={(e) => e.stopPropagation()}>{a.name}</a>
-                                </div>
-                              ))}
-                            </div>
-                          ) : <span style={s.sub}>—</span>}
-                        </td>
-                        <td className="rw-col-lg" data-label="Requested On" style={{ ...s.td, whiteSpace: "nowrap" }}>{fmtDate(t.createdAt)}</td>
-                        <td style={s.td} onClick={(e) => e.stopPropagation()}>
-                          <ActionButton t={t} tab={tab} isAdmin={isAdmin} onAction={setAction} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!loading && !list.length && (
-                  <div style={s.empty}>
-                    {rows.length
-                      ? "No requests match the filters."
-                      : tab === "approvals"
-                        ? "Nothing waiting for your approval."
-                        : tab === "mine"
-                          ? "No travel requests yet. Click “New Travel Request” to raise one."
-                          : "No requests here yet."}
-                  </div>
-                )}
-              </div>
-            </section>
-          </>
-        )}
-      </div>
-
-      <style>{`.travel-row { cursor: pointer; } .travel-row:hover td { background: #f5f9ff; }
-        @media (min-width: 1281px) { .rw-table-wrap > table.travel-table { min-width: 1300px; } }`}</style>
-
-      {detail && !action && (
-        <DetailsModal
-          t={detail}
-          action={<ActionButton t={detail} tab={tab} isAdmin={isAdmin} onAction={setAction} />}
-          onClose={() => setDetail(null)}
-        />
-      )}
-
-      {action && (
-        <ActionModal
-          action={action}
-          token={token}
-          onClose={() => setAction(null)}
-          onDone={() => { setAction(null); setDetail(null); load(); }}
-        />
-      )}
-    </div>
-  );
-}
-
-function ActionButton({ t, tab, isAdmin, onAction }) {
-  if (t.status === "Pending Manager Approval" && tab === "approvals")
-    return <button style={s.btn("#1976d2")} onClick={() => onAction({ kind: "manager", trip: t })}>Approve / Reject</button>;
-  if (t.status === "Pending Admin Booking" && isAdmin && tab !== "mine")
-    return <button style={s.btn("#16a34a")} onClick={() => onAction({ kind: "admin", trip: t })}>Book / Cancel</button>;
-  return null;
-}
-
-// Read-only view of everything on a request, opened by clicking a table row.
-function DetailsModal({ t, action, onClose }) {
-  const Section = ({ title, children }) => (
-    <div style={{ marginTop: 16 }}>
-      <div style={{ fontSize: 11, fontWeight: 800, color: "#6b7280", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 }}>{title}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))", gap: "8px 16px" }}>{children}</div>
-    </div>
-  );
-  const F = ({ label, children, wide }) =>
-    children === "" || children == null ? null : (
-      <div style={wide ? { gridColumn: "1 / -1" } : undefined}>
-        <div style={{ fontSize: 11, color: "#6b7280" }}>{label}</div>
-        <div style={{ fontSize: 13, color: "#111827", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{children}</div>
-      </div>
+      </>
     );
+  }
+
+  // ── Scores ─────────────────────────────────────────────────────────────
+  if (tab === "scores") {
+    return frame(
+      <>
+        <div className="bo-panel" style={{ gap: 14 }}>
+          <div className="bo-prow" style={{ minHeight: 32 }}><h1 className="bo-h1">Scores</h1></div>
+          <div className="bo-prow bo-prow-actions"><div /><span /><span /></div>
+        </div>
+        <ScoresView scores={scores} loading={loading} error={error} />
+      </>
+    );
+  }
+
+  // ── Record page ────────────────────────────────────────────────────────
+  if (tripId) {
+    const trip = rows.find((t) => t._id === tripId) || null;
+    const index = filtered.findIndex((t) => t._id === tripId);
+    return frame(
+      <TripRecord
+        key={tripId}
+        trip={trip}
+        loading={loading}
+        listName={TABS[tab]}
+        isAdmin={isAdmin}
+        me={me}
+        token={token}
+        position={index >= 0 ? { index, total: filtered.length } : null}
+        onPrev={() => index > 0 && go({ trip: filtered[index - 1]._id })}
+        onNext={() => index >= 0 && index < filtered.length - 1 && go({ trip: filtered[index + 1]._id })}
+        onBack={() => go()}
+        onChanged={load}
+      />
+    );
+  }
+
+  // ── List page ──────────────────────────────────────────────────────────
+  const grouping = groupBys.find((g) => g.key === view.groupBy);
+
+  const exportSelected = () => {
+    const chosen = filtered.filter((t) => selected.has(t._id));
+    downloadCsv(
+      `travel-requests-${ymdIST()}.csv`,
+      ["Travel ID", "Employee", "Employee ID", "Other Travellers", "Department", "Category", "From", "To", "Mode", "Departure", "Time Slot",
+        "Return", "Hotel", "Estimated Cost", "Actual Cost", "Approving Manager", "Status", "Booking", "Notice", "Notice Score", "Requested On"],
+      chosen.map((t) => {
+        const b = booking(t);
+        const n = notice(t);
+        return [t.travel_id, t.employee, t.empid, (t.coTravellers || []).join(", "), t.dept, t.category, t.from, t.to,
+          modeText(t.outMode, t.outModeOther), fmtDate(t.outDate), t.outTime, t.returnRequired === "Yes" ? fmtDate(t.returnDate) : "",
+          t.hotel === "Yes" ? t.hotelAddress || "Yes" : "", t.estimate, t.bookingCost ?? "", t.manager, t.status,
+          b ? [b.word, b.note].filter(Boolean).join(" · ") : "", [n.word, n.note].filter(Boolean).join(" · "),
+          t.employeeScore ?? "", fmtDateTime(t.createdAt)];
+      })
+    );
+  };
+
+  return frame(
+    <>
+      <ListPanel
+        title={TABS[tab]}
+        kpis={KPIS}
+        counts={counts}
+        list={list}
+        filterGroups={FILTER_GROUPS}
+        groupBys={groupBys}
+        searchFields={SEARCH_FIELDS}
+        searchPlaceholder="Search travel ID, employee, city, manager, event…"
+        favoritesKey={`bo.favorites.travel.${tab}.${user.email}`}
+        primary={
+          <button className="bo-primary" type="button" onClick={() => go({ new: "1" })}>
+            <Icon name="plus" size={14} strokeWidth={3} />New Travel Request
+          </button>
+        }
+        actions={[{ label: "Export", onClick: exportSelected }]}
+        total={filtered.length}
+        grouping={grouping}
+      />
+      <ListTable
+        list={list}
+        rows={filtered}
+        columns={COLUMNS}
+        grouping={grouping}
+        onOpen={(t) => go({ trip: t._id })}
+        rowLabel={(t) => t.travel_id}
+        loading={loading}
+        loadingText="Loading travel requests…"
+        error={error}
+        emptyText={rows.length ? "No travel requests match this search." : EMPTY_TEXT[tab]}
+      />
+    </>
+  );
+}
+
+// ── Record page (FormPageTemplate) ────────────────────────────────────────
+function TripRecord({ trip: t, loading, listName, isAdmin, me, token, position, onPrev, onNext, onBack, onChanged }) {
+  const [tab, setTab] = useState("details");
+  const [formOpen, setFormOpen] = useState(false);
+  const [saved, setSaved] = useState("");
+
+  const panel = (actions) => (
+    <RecordPanel position={position} onPrev={onPrev} onNext={onNext} listName={listName} onBack={onBack}
+      recordName={t ? t.travel_id : "Travel Request"}>
+      {actions}
+    </RecordPanel>
+  );
+
+  if (!t) {
+    return (
+      <>
+        {panel()}
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <p style={{ margin: 0, color: "var(--ink-muted)" }}>
+              {loading ? "Loading travel request…" : `This travel request isn't in ${listName}.`}
+            </p>
+          </article>
+        </div>
+      </>
+    );
+  }
+
+  const canDecide = t.status === "Pending Manager Approval" && (isAdmin || (t.managerEmail || "").toLowerCase() === me);
+  const canBook = t.status === "Pending Admin Booking" && isAdmin;
+  const b = booking(t);
+  const n = notice(t);
+  const stage = stageOf(t.status);
+  const activity = t.activity || [];
+  const empty = <span className="bo-empty">Not provided</span>;
+  const val = (v) => (v === "" || v == null ? empty : v);
+  const open = () => { setTab("approval"); setFormOpen(true); setSaved(""); };
+
+  const decision = t.managerActionAt
+    ? `${t.status === "Rejected by Manager" ? "Rejected" : "Approved"} by ${t.managerActionBy || t.manager} · ${fmtDateTime(t.managerActionAt)}`
+    : t.status === "Pending Manager Approval" ? "Pending" : "";
+  const adminDone = t.adminActionAt
+    ? `${t.status === "Booked" ? "Booked" : "Cancelled"} by ${t.adminActionBy} · ${fmtDateTime(t.adminActionAt)}`
+    : t.status === "Pending Admin Booking" ? "Pending" : "";
+  const files = t.bookingAttachments || [];
 
   return (
-    <Modal open onClose={onClose} maxWidth={760}>
-      <div style={{ padding: "clamp(16px, 5vw, 24px)", maxHeight: "85vh", overflowY: "auto" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <h3 style={{ margin: 0, fontSize: 18 }}>{t.travel_id}</h3>
-          <Badge kind={statusKind(t.status)}>{t.status}</Badge>
-        </div>
-        <div style={{ fontSize: 13, color: "#4b5563", marginTop: 4 }}>
-          {t.from} → {t.to} · Requested {fmtDateTime(t.createdAt)}
-        </div>
+    <>
+      {panel(
+        <>
+          <div>
+            {canDecide && <button className="bo-primary" type="button" onClick={open}>Approve / Reject</button>}
+            {canBook && <button className="bo-primary" type="button" onClick={open}>Book / Cancel</button>}
+          </div>
+          <div className="bo-segs">
+            <button className="bo-seg" type="button" style={{ height: 28 }} onClick={() => window.print()}>Print</button>
+          </div>
+          <span />
+        </>
+      )}
 
-        <Section title="Employee">
-          <F label="Name">{t.employee}{t.empid ? ` (${t.empid})` : ""}</F>
-          <F label="Other employees travelling">{t.coTravellers?.length ? t.coTravellers.join(", ") : null}</F>
-          <F label="Email">{t.employeeEmail}</F>
-          <F label="Designation / Category">{[t.designation, t.category].filter(Boolean).join(" · ")}</F>
-          <F label="Department">{t.dept}</F>
-          <F label="Purpose" wide>{t.purpose}</F>
-        </Section>
+      <div className="bo-sheet-ground">
+        <article className="bo-sheet">
+          <div className="bo-stagebar">
+            <div className="bo-stages">
+              {STAGES.map((s, i) => (
+                <span key={s} className="bo-stage" aria-current={stage === i ? "step" : undefined}>{s}</span>
+              ))}
+            </div>
+            <span><Pill tone={STATUS_TONE[t.status]}>{t.status}</Pill></span>
+          </div>
 
-        <Section title="Journey">
-          <F label="Journey type">{[t.journeyType, t.bookingType].filter(Boolean).join(" · ")}</F>
-          <F label="Departure">{fmtDate(t.outDate)}{t.outTime ? ` · ${t.outTime}` : ""}</F>
-          <F label="Mode">{[modeText(t.outMode, t.outModeOther), t.railEntitlement].filter(Boolean).join(" · ")}</F>
-          <F label="Return">
-            {t.returnRequired === "Yes"
-              ? `${t.returnFrom || t.to} → ${t.returnTo || t.from} · ${fmtDate(t.returnDate)}${t.returnTime ? ` · ${t.returnTime}` : ""}${t.returnMode ? ` · ${modeText(t.returnMode, t.returnModeOther)}` : ""}`
-              : "Not required"}
-          </F>
-          {t.noticeDeadline && (
-            <F label="Notice">
-              Due by {fmtDue(t.noticeDeadline)} ({ruleText(t)}) ·{" "}
-              {t.noticeLateDays > 0
-                ? <span style={{ color: "#b91c1c" }}>{t.noticeLateDays} day(s) late · score {t.employeeScore}</span>
-                : "on time"}
-            </F>
-          )}
-        </Section>
-
-        <Section title="Hotel">
-          {t.hotel === "Yes" ? (
-            <>
-              <F label="Address">{t.hotelAddress || "—"}</F>
-              <F label="Stay">{fmtDate(t.checkin)} – {fmtDate(t.checkout)}{t.nights ? ` · ${t.nights} night(s)` : ""}</F>
-              <F label="Room">{t.room}</F>
-            </>
-          ) : <F label="Hotel">Not required</F>}
-        </Section>
-
-        <Section title="Cost">
-          <F label="Estimated Total Travel Cost">{money(t.estimate)}</F>
-          <F label="Petty Cash">{t.pettyCash === "Yes" ? `Yes — ${money(t.pettyCashAmount)}` : "Not required"}</F>
-          <F label="Actual booking cost">
-            {t.bookingCost != null ? (
-              <span style={{ color: t.bookingCost > t.estimate ? "#b91c1c" : "#166534", fontWeight: 700 }}>
-                {money(t.bookingCost)}
-                {t.bookingCost !== t.estimate && ` (${t.bookingCost > t.estimate ? "+" : "−"}${money(Math.abs(t.bookingCost - t.estimate))})`}
-              </span>
-            ) : "—"}
-          </F>
-          <F label="Employee remarks" wide>{t.remarks}</F>
-        </Section>
-
-        {t.eventName && (
-          <Section title="Event">
-            <F label="Event">{t.eventName}</F>
-            <F label="Event date">{fmtDate(t.eventDate)}</F>
-            <F label="Event → request">{t.eventLagDays === 0 ? "Same day" : `${t.eventLagDays} day(s)`}</F>
-          </Section>
-        )}
-
-        <Section title="Manager approval">
-          <F label="Approving manager">{t.manager}{t.managerEmail ? ` · ${t.managerEmail}` : ""}</F>
-          <F label="Action">{t.managerActionAt ? `${t.managerActionBy || t.manager} · ${fmtDateTime(t.managerActionAt)}` : "Pending"}</F>
-          <F label="Remarks" wide>{t.managerRemarks}</F>
-        </Section>
-
-        {t.adminDueAt && (
-          <Section title="Admin booking">
-            <F label="Due by">{fmtDateTime(t.adminDueAt)}</F>
-            <F label="Action">{t.adminActionAt ? `${t.adminActionBy} · ${fmtDateTime(t.adminActionAt)}` : "Pending"}</F>
-            {t.adminDelayDays > 0 && <F label="Delay"><span style={{ color: "#b91c1c" }}>{t.adminDelayDays} day(s) late · {t.shortNotice ? "short notice, not scored" : `score ${t.adminScore}`}</span></F>}
-            <F label="Booking details" wide>{t.bookingDetails}</F>
-            {(t.bookingAttachments || []).length > 0 && (
-              <F label="Attachments" wide>
-                {t.bookingAttachments.map((a) => (
-                  <div key={a.url}>📎 <a href={`${API}${a.url}`} target="_blank" rel="noreferrer" style={{ color: "#1976d2" }}>{a.name}</a></div>
-                ))}
-              </F>
-            )}
-            <F label="Admin remarks" wide>{t.adminRemarks}</F>
-          </Section>
-        )}
-
-        {(t.activity || []).length > 0 && (
-          <div style={{ marginTop: 16 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: "#6b7280", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 }}>Activity</div>
-            {t.activity.map((a, i) => (
-              <div key={i} style={{ fontSize: 12, padding: "6px 0", borderTop: i ? "1px solid #f3f4f6" : 0 }}>
-                <b style={{ textTransform: "capitalize" }}>{a.action}</b> · {a.by_name || "System"} · <span style={{ color: "#6b7280" }}>{fmtDateTime(a.at)}</span>
-                {a.message && <div style={{ color: "#4b5563", whiteSpace: "pre-wrap" }}>{a.message}</div>}
+          <div className="bo-rec-head">
+            <div style={{ minWidth: 0, flex: "1 1 360px" }}>
+              <h2 className="bo-rec-name">{t.from} → {t.to}</h2>
+              <div className="bo-rec-sub">
+                {t.travel_id} · {t.employee}{t.empid ? ` (${t.empid})` : ""} · Requested {fmtDateTime(t.createdAt)}
               </div>
+              <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                <Pill tone="teal">{modeText(t.outMode, t.outModeOther)}</Pill>
+                {t.journeyType && <Pill>{t.journeyType}</Pill>}
+                {t.bookingType === "Tatkal" && <Pill tone="warning">Tatkal</Pill>}
+                <Pill tone={n.tone}>{n.word === "Late" ? "Requested Late" : n.word === "On Time" ? "Requested On Time" : "Notice Not Scored"}</Pill>
+              </span>
+            </div>
+            <div className="bo-stats">
+              <div className="bo-stat"><span><b>{fmtDate(t.outDate)}</b>Departure{t.outTime && ` · ${slotName(t.outTime)}`}</span></div>
+              <div className="bo-stat"><span><b>{money(t.estimate)}</b>Estimated Cost</span></div>
+              <div className="bo-stat"><span><b className={t.bookingCost > t.estimate ? "bo-neg" : undefined}>{money(t.bookingCost)}</b>Actual Cost</span></div>
+              <div className="bo-stat"><span><b className={t.employeeScore < 0 ? "bo-neg" : undefined}>{t.noticeDeadline ? minus(t.employeeScore) : "—"}</b>Notice Score</span></div>
+            </div>
+          </div>
+
+          <div className="bo-tabs" role="tablist">
+            {[["details", "Details"], ["approval", "Approval & Booking"], ["activity", `Activity (${activity.length})`]].map(([k, label]) => (
+              <button key={k} className="bo-tab" role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
             ))}
           </div>
-        )}
 
-        {action && <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>{action}</div>}
+          {tab === "details" && (
+            <div role="tabpanel">
+              <div style={{ paddingTop: 24 }}>
+                <h3 className="bo-sec">Business Purpose</h3>
+                <div className="bo-text">{t.purpose || "Not provided"}</div>
+              </div>
+              <div className="bo-cols">
+                <section>
+                  <h3 className="bo-sec">Employee</h3>
+                  <dl className="bo-fields">
+                    <dt>Name</dt><dd>{val(t.employee)}</dd>
+                    <dt>Employee ID</dt><dd>{val(t.empid)}</dd>
+                    <dt>Email</dt><dd>{val(t.employeeEmail)}</dd>
+                    <dt>Designation</dt><dd>{val(t.designation)}</dd>
+                    <dt>Category</dt><dd>{val(t.category)}</dd>
+                    <dt>Department</dt><dd>{val(t.dept)}</dd>
+                    <dt>Other Travellers</dt>
+                    <dd>{t.coTravellers?.length ? <span className="bo-tag-list">{t.coTravellers.map((c) => <span key={c} className="bo-tag">{c}</span>)}</span> : empty}</dd>
+                  </dl>
+                </section>
+                <section>
+                  <h3 className="bo-sec">Journey</h3>
+                  <dl className="bo-fields">
+                    <dt>Journey Type</dt><dd>{val(t.journeyType)}{t.unplannedApproved ? ` · Approved: ${t.unplannedApproved}` : ""}</dd>
+                    <dt>Booking Type</dt><dd>{val(t.bookingType)}</dd>
+                    <dt>Departure</dt><dd>{fmtDate(t.outDate)}{t.outTime ? ` · ${t.outTime}` : ""}</dd>
+                    <dt>Onward Mode</dt><dd>{modeText(t.outMode, t.outModeOther)}</dd>
+                    {t.railEntitlement && <><dt>Rail Entitlement</dt><dd>{t.railEntitlement}</dd></>}
+                    <dt>Return</dt>
+                    <dd>
+                      {t.returnRequired === "Yes"
+                        ? `${t.returnFrom || t.to} → ${t.returnTo || t.from} · ${fmtDate(t.returnDate)}${t.returnTime ? ` · ${t.returnTime}` : ""}${t.returnMode ? ` · ${modeText(t.returnMode, t.returnModeOther)}` : ""}`
+                        : "Not required"}
+                    </dd>
+                    <dt>Notice</dt>
+                    <dd>
+                      {t.noticeDeadline
+                        ? <>Due by {fmtDue(t.noticeDeadline)} ({ruleText(t)}) · {t.noticeLateDays > 0 ? <span className="bo-neg">{days(t.noticeLateDays)} late · score {minus(t.employeeScore)}</span> : "on time"}</>
+                        : "No notice rule for this mode"}
+                    </dd>
+                  </dl>
+                </section>
+              </div>
+              <div className="bo-cols">
+                <section>
+                  <h3 className="bo-sec">Hotel</h3>
+                  <dl className="bo-fields">
+                    <dt>Hotel</dt><dd>{t.hotel === "Yes" ? "Required" : "Not required"}</dd>
+                    {t.hotel === "Yes" && (
+                      <>
+                        <dt>City / Area</dt><dd>{val(t.hotelAddress)}</dd>
+                        <dt>Check-In</dt><dd>{t.checkin ? fmtDate(t.checkin) : empty}</dd>
+                        <dt>Check-Out</dt><dd>{t.checkout ? fmtDate(t.checkout) : empty}</dd>
+                        <dt>Nights</dt><dd>{val(t.nights)}</dd>
+                        <dt>Room Type</dt><dd>{val(t.room)}</dd>
+                      </>
+                    )}
+                  </dl>
+                </section>
+                <section>
+                  <h3 className="bo-sec">Cost</h3>
+                  <dl className="bo-fields">
+                    <dt>Estimated Cost</dt><dd>{money(t.estimate)}</dd>
+                    <dt>Petty Cash</dt><dd>{t.pettyCash === "Yes" ? money(t.pettyCashAmount) : "Not required"}</dd>
+                    <dt>Actual Cost</dt>
+                    <dd>
+                      {t.bookingCost != null ? (
+                        <span className={t.bookingCost > t.estimate ? "bo-neg" : undefined}>
+                          {money(t.bookingCost)}
+                          {t.bookingCost !== t.estimate && ` (${t.bookingCost > t.estimate ? "+" : "−"}${money(Math.abs(t.bookingCost - t.estimate))})`}
+                        </span>
+                      ) : empty}
+                    </dd>
+                    <dt>Special Requirements</dt><dd style={{ whiteSpace: "pre-wrap" }}>{val(t.remarks)}</dd>
+                  </dl>
+                </section>
+              </div>
+              {t.eventName && (
+                <div className="bo-cols">
+                  <section>
+                    <h3 className="bo-sec">Event</h3>
+                    <dl className="bo-fields">
+                      <dt>Event</dt><dd>{t.eventName}</dd>
+                      <dt>Event Date</dt><dd>{t.eventDate ? fmtDate(t.eventDate) : empty}</dd>
+                      <dt>Event Created</dt><dd>{t.eventCreatedAt ? fmtDateTime(t.eventCreatedAt) : empty}</dd>
+                      <dt>Requested After</dt><dd>{t.eventLagDays == null ? empty : t.eventLagDays === 0 ? "Same day" : days(t.eventLagDays)}</dd>
+                    </dl>
+                  </section>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "approval" && (
+            <div role="tabpanel">
+              {saved && <div className="bo-callout success"><b>Saved</b><div>{saved}</div></div>}
+              {formOpen && (canDecide || canBook) && (
+                <ActionForm
+                  kind={canDecide ? "manager" : "admin"}
+                  trip={t}
+                  token={token}
+                  onCancel={() => setFormOpen(false)}
+                  onDone={(msg) => { setFormOpen(false); setSaved(msg); onChanged(); }}
+                />
+              )}
+              <div className="bo-cols">
+                <section>
+                  <h3 className="bo-sec">Manager Approval</h3>
+                  <dl className="bo-fields">
+                    <dt>Approving Manager</dt><dd>{val(t.manager)}</dd>
+                    <dt>Email</dt><dd>{val(t.managerEmail)}</dd>
+                    <dt>Decision</dt><dd>{val(decision)}</dd>
+                    {t.managerEscalatedAt && <><dt>Escalated</dt><dd className="bo-neg">{fmtDateTime(t.managerEscalatedAt)}</dd></>}
+                    <dt>Remarks</dt><dd style={{ whiteSpace: "pre-wrap" }}>{val(t.managerRemarks)}</dd>
+                  </dl>
+                </section>
+                <section>
+                  <h3 className="bo-sec">Admin Booking</h3>
+                  {t.adminDueAt ? (
+                    <dl className="bo-fields">
+                      <dt>Booking Due By</dt><dd>{fmtDateTime(t.adminDueAt)}</dd>
+                      <dt>Booking</dt><dd>{b ? <><Pill tone={b.tone}>{b.word}</Pill>{b.note && <span className="bo-note">{b.note}</span>}</> : "Closed"}</dd>
+                      <dt>Action</dt><dd>{val(adminDone)}</dd>
+                      {t.adminEscalatedAt && <><dt>Escalated</dt><dd className="bo-neg">{fmtDateTime(t.adminEscalatedAt)}</dd></>}
+                      <dt>Booking Details</dt><dd style={{ whiteSpace: "pre-wrap" }}>{val(t.bookingDetails)}</dd>
+                      <dt>Attachments</dt>
+                      <dd>
+                        {files.length ? (
+                          <span className="bo-tag-list">
+                            {files.map((a) => <span key={a.url} className="bo-file"><a href={`${API}${a.url}`} target="_blank" rel="noreferrer">{a.name}</a></span>)}
+                          </span>
+                        ) : empty}
+                      </dd>
+                      <dt>Admin Remarks</dt><dd style={{ whiteSpace: "pre-wrap" }}>{val(t.adminRemarks)}</dd>
+                    </dl>
+                  ) : (
+                    <p className="bo-help" style={{ fontSize: 14, margin: 0 }}>
+                      {t.status === "Rejected by Manager" ? "Rejected by the manager, so it never reached Admin." : "Reaches Admin once the manager approves."}
+                    </p>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {tab === "activity" && (
+            <div role="tabpanel" className="bo-activity">
+              {activity.map((a, i) => (
+                <div key={i}>
+                  <span>
+                    <b style={{ textTransform: "capitalize" }}>{a.action}</b> · {a.by_name || "System"}
+                    {a.message && <span style={{ display: "block", whiteSpace: "pre-wrap", color: "var(--ink-muted)" }}>{a.message}</span>}
+                  </span>
+                  <span className="bo-entry-time">{fmtDateTime(a.at)}</span>
+                </div>
+              ))}
+              {!activity.length && <div className="bo-help">No activity yet.</div>}
+            </div>
+          )}
+        </article>
       </div>
-    </Modal>
+    </>
   );
 }
 
-function ActionModal({ action, token, onClose, onDone }) {
-  const { kind, trip: t } = action;
+// Inline Approve / Reject (manager) or Book / Cancel (Admin) form.
+function ActionForm({ kind, trip: t, token, onCancel, onDone }) {
   const [remarks, setRemarks] = useState("");
   const [bookingDetails, setBookingDetails] = useState("");
   const [bookingCost, setBookingCost] = useState("");
@@ -516,12 +707,12 @@ function ActionModal({ action, token, onClose, onDone }) {
   const [error, setError] = useState("");
 
   const addFiles = async (e) => {
-    const files = Array.from(e.target.files || []);
+    const chosen = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!files.length) return;
+    if (!chosen.length) return;
     setUploading(true);
     setError("");
-    for (const file of files) {
+    for (const file of chosen) {
       try {
         const body = new FormData();
         body.append("file", file);
@@ -544,132 +735,159 @@ function ActionModal({ action, token, onClose, onDone }) {
         ? await travelApi(token, `/requests/${t._id}/manager-decision`, { method: "POST", body: { decision: choice, remarks } })
         : await travelApi(token, `/requests/${t._id}/admin-action`, { method: "POST", body: { action: choice, bookingDetails, bookingCost, remarks, attachments } });
     setBusy(false);
-    if (r.ok) onDone();
-    else setError(errorMessage(r, "Could not save"));
+    if (!r.ok) return setError(errorMessage(r, "Could not save"));
+    onDone({
+      approve: `${t.travel_id} approved and sent to Admin for booking.`,
+      reject: `${t.travel_id} rejected. ${t.employee} has been told.`,
+      booked: `${t.travel_id} marked booked. ${t.employee} has been sent the details.`,
+      cancelled: `${t.travel_id} cancelled. ${t.employee} has been told.`,
+    }[choice]);
   };
 
+  const over = bookingCost !== "" && +bookingCost > +t.estimate;
+
   return (
-    <Modal open onClose={onClose} maxWidth={560}>
-      <div style={{ padding: "clamp(16px, 5vw, 24px)" }}>
-        <h3 style={{ margin: "0 0 4px", fontSize: 18 }}>{kind === "manager" ? "Approve or Reject" : "Book or Cancel"} · {t.travel_id}</h3>
-        <div style={{ fontSize: 13, color: "#4b5563" }}>
-          {t.employee} · {t.from} → {t.to} · {fmtDate(t.outDate)} {t.outTime && `(${t.outTime})`} · {money(t.estimate)}
+    <div className="bo-form" style={{ background: "var(--surface)", borderColor: "var(--lime-600)" }}>
+      <h3 className="bo-sec" style={{ margin: 0 }}>{kind === "manager" ? "Approve or Reject" : "Book or Cancel"} {t.travel_id}</h3>
+
+      {t.noticeDeadline && (
+        <div className={`bo-callout ${t.noticeLateDays > 0 ? "danger" : "success"}`} style={{ marginTop: 0 }}>
+          <b>{t.noticeLateDays > 0 ? `Requested ${days(t.noticeLateDays)} late` : "Requested on time"}</b>
+          <div>
+            Should have been requested by {fmtDue(t.noticeDeadline)} ({ruleText(t)}); requested {fmtDateTime(t.createdAt)}
+            {t.noticeLateDays > 0 && `. Late score ${minus(t.employeeScore)}.`}
+          </div>
         </div>
-        {t.noticeDeadline && (
-          <div style={{ marginTop: 10, fontSize: 13, background: t.noticeLateDays > 0 ? "#fef2f2" : "#f0fdf4", borderRadius: 8, padding: "8px 12px" }}>
-            Should have been requested by <b>{fmtDue(t.noticeDeadline)}</b> ({ruleText(t)}) · requested {fmtDateTime(t.createdAt)}
-            {t.noticeLateDays > 0 ? <> — <b>{t.noticeLateDays} day(s) late</b>, late score <b>{t.employeeScore}</b></> : " — on time"}
+      )}
+      {t.eventName && (
+        <div className="bo-callout info" style={{ marginTop: 0 }}>
+          <b>Event: {t.eventName}</b>
+          <div>
+            Event created {fmtDateTime(t.eventCreatedAt)}; request raised {fmtDateTime(t.createdAt)}
+            {" "}({t.eventLagDays === 0 ? "same day" : `${days(t.eventLagDays)} later`}).
           </div>
-        )}
-        {t.eventName && (
-          <div style={{ marginTop: 10, fontSize: 13, background: "#eff6ff", borderRadius: 8, padding: "8px 12px" }}>
-            Event “{t.eventName}” created {fmtDateTime(t.eventCreatedAt)} · request raised {fmtDateTime(t.createdAt)} ·{" "}
-            <b>{t.eventLagDays === 0 ? "same day" : `${t.eventLagDays} day(s) later`}</b>
+        </div>
+      )}
+      {kind === "admin" && t.adminDueAt && (
+        <div className={`bo-callout ${t.adminDelayDays > 0 ? "danger" : "info"}`} style={{ marginTop: 0 }}>
+          <b>Booking due by {fmtDateTime(t.adminDueAt)}</b>
+          <div>
+            {t.adminDelayDays > 0
+              ? `${days(t.adminDelayDays)} late. ${t.shortNotice ? "Requested at short notice, so Admin is not scored." : `Admin score ${minus(t.adminScore)}.`}`
+              : "Within the booking window."}
           </div>
-        )}
-        {kind === "admin" && t.adminDueAt && (
-          <div style={{ marginTop: 10, fontSize: 13, background: t.adminDelayDays > 0 ? "#fef2f2" : "#f0fdf4", borderRadius: 8, padding: "8px 12px" }}>
-            Booking due by <b>{fmtDateTime(t.adminDueAt)}</b>
-            {t.adminDelayDays > 0 && <> — <b>{t.adminDelayDays} day(s) late</b>, {t.shortNotice ? "short notice — admin not scored" : `admin score ${t.adminScore}`}</>}
-          </div>
-        )}
+        </div>
+      )}
 
-        {kind === "admin" && (
-          <>
-            <label style={s.label}>Booking details (PNR / ticket / hotel confirmation) — details or attachment required to book</label>
-            <textarea style={{ ...s.input, minHeight: 80 }} value={bookingDetails} onChange={(e) => setBookingDetails(e.target.value)} />
-
-            <label style={s.label}>Booking cost (₹) — required to book</label>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <input type="number" min="0" step="1" inputMode="decimal" placeholder="Actual amount spent"
-                style={{ ...s.input, flex: "1 1 160px", maxWidth: 220 }} value={bookingCost} onChange={(e) => setBookingCost(e.target.value)} />
-              <span style={s.sub}>
-                Estimated travel cost {money(t.estimate)}
-                {bookingCost !== "" && +bookingCost > +t.estimate && (
-                  <b style={{ color: "#b91c1c" }}> · {money(bookingCost - t.estimate)} over</b>
-                )}
+      {kind === "admin" && (
+        <>
+          <div className="bo-field">
+            <label>Booking Details</label>
+            <span className="bo-help">PNR, ticket or hotel confirmation. Details or an attachment are needed to mark it booked.</span>
+            <textarea className="bo-input" rows={3} value={bookingDetails} onChange={(e) => setBookingDetails(e.target.value)} />
+          </div>
+          <div className="bo-field">
+            <label>Booking Cost (₹)<span className="req">*</span></label>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <input className="bo-input" type="number" min="0" step="1" inputMode="decimal" placeholder="Actual amount spent"
+                style={{ maxWidth: 220 }} value={bookingCost} onChange={(e) => setBookingCost(e.target.value)} />
+              <span className="bo-help">
+                Estimated {money(t.estimate)}
+                {over && <b className="bo-neg"> · {money(bookingCost - t.estimate)} over</b>}
               </span>
             </div>
-
-            <label style={s.label}>Attachments (tickets, hotel voucher — max 10 MB each)</label>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <label style={{ ...s.btn("#eef2ff", "#3730a3"), border: "1px dashed #a5b4fc", padding: "8px 12px", opacity: uploading || busy ? 0.6 : 1 }}>
-                📎 {uploading ? "Uploading..." : "Add files"}
+          </div>
+          <div className="bo-field">
+            <label>Attachments</label>
+            <span className="bo-help">Tickets, hotel voucher. Up to 10 MB each.</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <label className="bo-upload" aria-disabled={uploading || busy}>
+                <Icon name="plus" size={14} />{uploading ? "Uploading…" : "Add Files"}
                 <input type="file" multiple hidden disabled={uploading || busy} onChange={addFiles}
                   accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt" />
               </label>
-              {!attachments.length && !uploading && <span style={s.sub}>No files attached</span>}
+              {attachments.map((a, i) => (
+                <span key={a.url} className="bo-file">
+                  <a href={`${API}${a.url}`} target="_blank" rel="noreferrer">{a.name}</a>
+                  <button type="button" disabled={busy} aria-label={`Remove ${a.name}`} onClick={() => setAttachments((x) => x.filter((_, j) => j !== i))}>×</button>
+                </span>
+              ))}
             </div>
-            {attachments.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                {attachments.map((a, i) => (
-                  <div key={a.url} style={{ display: "flex", alignItems: "center", gap: 8, background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 8, padding: "6px 10px", fontSize: 13 }}>
-                    <a href={`${API}${a.url}`} target="_blank" rel="noreferrer" style={{ flex: 1, color: "#1976d2", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.name}</a>
-                    <button type="button" disabled={busy} title="Remove" onClick={() => setAttachments((x) => x.filter((_, j) => j !== i))}
-                      style={{ border: 0, background: "none", color: "#b91c1c", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>×</button>
-                  </div>
-                ))}
-              </div>
-            )}
+          </div>
+        </>
+      )}
+
+      <div className="bo-field">
+        <label>Remarks</label>
+        <span className="bo-help">{kind === "manager" ? "Needed to reject." : "Needed to cancel."}</span>
+        <textarea className="bo-input" rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+      </div>
+
+      {error && <div className="bo-err">{error}</div>}
+
+      <div className="bo-form-actions">
+        {kind === "manager" ? (
+          <>
+            <button className="bo-primary" type="button" disabled={busy} onClick={() => submit("approve")}>Approve</button>
+            <button className="bo-secondary bo-danger-btn" type="button" disabled={busy} onClick={() => submit("reject")}>Reject</button>
+          </>
+        ) : (
+          <>
+            <button className="bo-primary" type="button" disabled={busy || uploading} onClick={() => submit("booked")}>Mark Booked</button>
+            <button className="bo-secondary bo-danger-btn" type="button" disabled={busy || uploading} onClick={() => submit("cancelled")}>Cancel Request</button>
           </>
         )}
-        <label style={s.label}>Remarks {kind === "manager" ? "(required to reject)" : "(required to cancel)"}</label>
-        <textarea style={{ ...s.input, minHeight: 70 }} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
-
-        {error && <div style={{ ...s.error, marginTop: 12 }}>{error}</div>}
-
-        <div style={{ display: "flex", gap: 10, marginTop: 16, justifyContent: "flex-end", flexWrap: "wrap" }}>
-          {kind === "manager" ? (
-            <>
-              <button disabled={busy} style={s.btn("#dc2626")} onClick={() => submit("reject")}>Reject</button>
-              <button disabled={busy} style={s.btn("#16a34a")} onClick={() => submit("approve")}>Approve → send to Admin</button>
-            </>
-          ) : (
-            <>
-              <button disabled={busy || uploading} style={s.btn("#dc2626")} onClick={() => submit("cancelled")}>Cancel Request</button>
-              <button disabled={busy || uploading} style={s.btn("#16a34a")} onClick={() => submit("booked")}>Mark Booked</button>
-            </>
-          )}
-        </div>
+        <button className="bo-secondary" type="button" disabled={busy} onClick={onCancel}>Close</button>
       </div>
-    </Modal>
+    </div>
   );
 }
 
-function ScoresView({ scores, loading }) {
-  if (loading && !scores) return <div style={s.empty}>Loading...</div>;
-  if (!scores) return null;
+// ── Scores ────────────────────────────────────────────────────────────────
+function ScoresView({ scores, loading, error }) {
+  const person = (r) => <>{r.name}<span className="bo-sub">{r.email}</span></>;
+  const score = (r) => <span className={r.score < 0 ? "bo-neg" : undefined} style={{ fontWeight: 600 }}>{minus(r.score)}</span>;
   const table = (title, note, rows, cols) => (
-    <section style={{ ...s.panel, marginBottom: 16 }}>
-      <h3 style={{ margin: "0 0 4px" }}>{title}</h3>
-      <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 12 }}>{note}</div>
-      <div className="rw-table-wrap" style={s.tableWrap}>
-        <table className="rw-stack-table" style={s.table}>
-          <thead><tr>{cols.map(([h]) => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+    <section style={{ marginBottom: 28 }}>
+      <div style={{ padding: "16px 24px 10px" }}>
+        <h3 className="bo-sec" style={{ marginBottom: 4 }}>{title}</h3>
+        <span className="bo-help">{note}</span>
+      </div>
+      <div className="bo-table-wrap">
+        <table className="bo-table">
+          <thead><tr>{cols.map(([h, , num]) => <th key={h} className={`bo-th ${num ? "bo-num" : ""}`}>{h}</th>)}</tr></thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.email || r.name}>{cols.map(([h, f]) => <td key={h} data-label={h} style={s.td}><div>{f(r)}</div></td>)}</tr>
+              <tr key={r.email || r.name} className="bo-row" style={{ cursor: "default" }}>
+                {cols.map(([h, f, num]) => <td key={h} className={`bo-td ${num ? "bo-num" : ""}`}>{f(r)}</td>)}
+              </tr>
             ))}
+            {!rows.length && <tr><td colSpan={cols.length} className="bo-empty-row">No scores yet.</td></tr>}
           </tbody>
         </table>
-        {!rows.length && <div style={s.empty}>No scores yet.</div>}
       </div>
     </section>
   );
-  return (
+
+  let body;
+  if (error) body = <div className="bo-empty-row" style={{ color: "var(--danger)" }}>{error}</div>;
+  else if (loading && !scores) body = <div className="bo-empty-row">Loading scores…</div>;
+  else if (!scores) body = null;
+  else body = (
     <>
       {table(
-        "Employee — late travel requests",
-        "−1 point for each day a travel request is raised late: Flight, Train and Bus need 1 month's notice, Company Car 24 hours, Hired Car 12 hours. Own Vehicle and Other are not scored.",
+        "Employees: Late Travel Requests",
+        "−1 for each day a request is raised late. Flight, Train and Bus need 1 month's notice, Company Car 24 hours, Hired Car 12 hours. Own Vehicle and Other are not scored.",
         scores.employees,
-        [["Employee", (r) => <>{r.name}<div style={s.sub}>{r.email}</div></>], ["Requests", (r) => r.requests], ["Late Requests", (r) => r.lateRequests], ["Score", (r) => <Score value={r.score} />]]
+        [["Employee", person], ["Requests", (r) => r.requests, true], ["Late Requests", (r) => r.lateRequests, true], ["Score", score, true]]
       )}
       {table(
-        "Admin — late bookings",
-        "−1 point for each day tickets are arranged after the 2-day booking window (counted live while still pending).",
+        "Admin: Late Bookings",
+        "−1 for each day tickets are arranged after the 2-day booking window, counted live while still pending. Short-notice requests are not scored.",
         scores.admins,
-        [["Admin", (r) => <>{r.name}<div style={s.sub}>{r.email}</div></>], ["Handled", (r) => r.handled], ["Late", (r) => r.late], ["Score", (r) => <Score value={r.score} />]]
+        [["Admin", person], ["Handled", (r) => r.handled, true], ["Late", (r) => r.late, true], ["Score", score, true]]
       )}
     </>
   );
+  return <div className="bo-body">{body}</div>;
 }
