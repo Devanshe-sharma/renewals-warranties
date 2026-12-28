@@ -11,7 +11,6 @@ import {
 import Sidebar from "./components/sidebar";
 
 import Dashboard from "./pages/dashboard";
-import NewForm from "./pages/newform";
 import UpdateForm from "./pages/updateform";
 import RenewalEventsPage from "./pages/Renewaleventspage";
 
@@ -76,16 +75,7 @@ function AppContent() {
             path="/"
             element={
               <RequireAccess check={canAccessRenewalsArea}>
-                <Dashboard
-                  onNew={() =>
-                    navigate("/new")
-                  }
-                  onNavigateUpdateForm={() =>
-                    navigate(
-                      "/updaterenewal"
-                    )
-                  }
-                />
+                <Dashboard />
               </RequireAccess>
             }
           />
@@ -94,37 +84,13 @@ function AppContent() {
             path="/renewals"
             element={
               <RequireAccess check={canAccessRenewalsArea}>
-                <Dashboard
-                  onNew={() =>
-                    navigate("/new")
-                  }
-                  onNavigateUpdateForm={() =>
-                    navigate("/updaterenewal")
-                  }
-                />
+                <Dashboard />
               </RequireAccess>
             }
           />
 
-          <Route
-            path="/new"
-            element={
-              <RequireAccess check={canAccessRenewalsArea}>
-                <NewForm
-                  onSave={(data) => {
-                    showToast(
-                      `"${data.item_name}" created!`
-                    );
-
-                    navigate("/");
-                  }}
-                  onCancel={() =>
-                    navigate("/")
-                  }
-                />
-              </RequireAccess>
-            }
-          />
+          {/* New items are created inside Renewal Items now. */}
+          <Route path="/new" element={<Navigate to="/?new=1" replace />} />
 
           <Route
             path="/updaterenewal"

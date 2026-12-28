@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from "react";
-import Navbar from "../components/navbar";
 import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC } from "../components/EmployeePicker";
+import { normInput, normSelect, normReadOnly, FormSection, FormField, ReminderPreview } from "../bo/formKit";
 
-const LIME = "#1976d2";
 const FREQ_MONTHS = { Monthly: 1, Quarterly: 3, "Half Yearly": 6, Annually: 12 };
 const DEFAULT_REMIND = {
   Annually:      { r1: 30, r2: 10, rf: 1 },
@@ -43,14 +42,16 @@ const FREQ_COUNT_OPTIONS = {
   Annually:     Array.from({ length: 5  }, (_, i) => ({ label: `${i + 1} Year${i > 0 ? "s" : ""}`, value: (i + 1) * 12 })),
 };
 
-export default function NewForm({ onSave, onCancel, embedded = false }) {
+// Rendered inside the Renewal Items page (/?new=1), on the record sheet.
+export default function NewForm({ onSave, onCancel }) {
   const [form,         setForm]         = useState(BLANK);
   const [errors,       setErrors]       = useState({});
   const [words,        setWords]        = useState(0);
   const [categories,   setCategories]   = useState([]);
   const [employees,    setEmployees]    = useState([]);
   const [nextItemId,   setNextItemId]   = useState("RW-0001");
-  const [saving,       setSaving]       = useState(false); 
+  const [saving,       setSaving]       = useState(false);
+  const [saveError,    setSaveError]    = useState("");
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -180,7 +181,8 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
   };
 
   const handleSave = async () => {
-  if (!validate()) return;
+  if (!validate()) { setSaveError("Fill in the fields marked in red."); return; }
+  setSaveError("");
   setSaving(true);
   try {
     const res = await fetch(`${process.env.REACT_APP_API_URL}/api/renewals`, {
@@ -190,13 +192,12 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
     });
     const data = await res.json();
     if (data.success) {
-      alert(`✅ Renewal created — ID: ${data.data.item_id}`);
       onSave(data.data);
     } else {
-      alert(`❌ Error: ${data.message}`);
+      setSaveError(data.message || "Could not create the item");
     }
   } catch (err) {
-    alert("❌ Failed to save.");
+    setSaveError("Could not save. Check your connection.");
     console.error(err);
   } finally {
     setSaving(false);
@@ -204,40 +205,17 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 };
 
   // ── Styles ────────────────────────────────────────────
-  const inp = (name, extra = {}) => ({
-    border: `1.5px solid ${errors[name] ? "#EF4444" : "#E5E7EB"}`,
-    borderRadius: 8, padding: "9px 13px", fontSize: 14,
-    color: "#000", outline: "none", width: "100%",
-    boxSizing: "border-box", fontFamily: "inherit", ...extra,
-  });
-  const sel = (name) => ({
-    ...inp(name), cursor: "pointer", background: "#fff", appearance: "none",
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B7280' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
-    backgroundRepeat: "no-repeat", backgroundPosition: "right 10px center", paddingRight: 36,
-  });
-  const readOnly = (extra = {}) => inp("", { background: "#F9FAFB", color: "#6B7280", ...extra });
-
-
-
+  const inp = (name, extra = {}) => normInput(!!errors[name], extra);
+  const sel = (name) => normSelect(!!errors[name]);
+  const readOnly = (extra = {}) => normReadOnly(extra);
 
   return (
-    <div style={{ paddingTop: embedded ? 0 : 56 }}>
-      {!embedded && (
-        <Navbar
-          breadcrumb={[{ label: "Dashboard", onClick: onCancel }, { label: "Create Renewal" }]}
-          actions={
-            <>
-              <button onClick={onCancel} style={cancelBtnStyle}>Cancel</button>
-              <button onClick={handleSave} style={{ ...saveBtnStyle, background: LIME, color: "#fff" }}>✅ Create Renewal</button>
-            </>
-          }
-        />
-      )}
+    <div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
 
         {/* ── Item Details ── */}
-        <Section title="Item Details" emoji="📋">
+        <Section title="Item Details" >
           <div className="rw-grid-2" style={grid2}>
             <Field label="Item ID">
               <input value={nextItemId} readOnly style={readOnly()} />
@@ -279,18 +257,18 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
               <textarea value={form.description} onChange={e => set("description", e.target.value)}
                 style={{ ...inp("description"), resize: "vertical", minHeight: 80 }}
                 placeholder="Description, remarks, or any notes (max 150 words)" />
-              <div style={{ fontSize: 11, color: words > 150 ? "#EF4444" : "#9CA3AF", textAlign: "right", marginTop: 2 }}>{words} / 150 words</div>
+              <div style={{ fontSize: 11, color: words > 150 ? "var(--danger)" : "var(--ink-subtle)", textAlign: "right", marginTop: 2 }}>{words} / 150 words</div>
             </Field>
           </div>
 
           {/* Credentials */}
-          <div style={{ marginTop: 16, background: "#FFF7ED", border: "1px solid #FED7AA", borderRadius: 10, padding: 14 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "#92400E", marginBottom: 12 }}>🔐 Credentials <span style={{ fontSize: 11, fontWeight: 400, color: "#B45309" }}>(visible to renewer only)</span></div>
+          <div style={{ marginTop: 16, background: "var(--warning-bg)", border: "1px solid var(--warning-border)", borderRadius: 10, padding: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--warning)", marginBottom: 12 }}>Credentials <span style={{ fontSize: 11, fontWeight: 400, color: "var(--warning)" }}>(visible to renewer only)</span></div>
             <div className="rw-grid-2" style={grid2}>
               <Field label="Username">
                 <input value={form.credentialUsername} onChange={e => set("credentialUsername", e.target.value)} style={inp("")} placeholder="admin@example.com" />
               </Field>
-              <Field label="Password (confidential)">
+              <Field label="Password (Confidential)">
                 <input
                   type="password"
                   value={form.credentialPassword}
@@ -305,7 +283,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 
           {/* Attachments inside Item Details */}
           <div style={{ marginTop: 16 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "#374151", marginBottom: 12 }}>📎 Attachments (optional)</div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--ink-strong)", marginBottom: 12 }}>Attachments (optional)</div>
             {[1, 2].map(n => (
               <div key={n} style={{ marginBottom: n === 1 ? 12 : 0 }}>
                 <Field label={`Attachment ${n}`}>
@@ -320,7 +298,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 
         {/* ── Renewer Details ── */}
         {/* ── Renewer Details ── */}
-      <Section title="Renewer Details" emoji="👤">
+      <Section title="Renewer Details" >
         <div style={{ marginBottom: 16 }}>
           <Field label="Select Renewer" required>
             <EmployeePicker
@@ -346,7 +324,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
       </Section>
 
         {/* ── User Details ── */}
-        <Section title="User Details" emoji="👤">
+        <Section title="User Details" >
           <div style={{ marginBottom: 16 }}>
             <Field label="Employee" required>
               <EmployeePicker
@@ -368,7 +346,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 
           {/* CC multi-select */}
           <div style={{ marginTop: 16 }}>
-            <Field label="CC To (send mail)">
+            <Field label="CC To (Send Mail)">
              
               <EmployeeMultiPicker
                 employees={employees}
@@ -378,7 +356,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
                 placeholder="Search and add people to CC"
               />
               {form.ccRecipients.length > 0 && (
-                <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4 }}>{form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected</div>
+                <div style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}>{form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected</div>
               )}
             </Field>
           </div>
@@ -399,7 +377,7 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
         </Section>
 
         {/* ── Reminders ── */}
-        <Section title="Reminders" emoji="🔔">
+        <Section title="Reminders" >
           <div className="rw-grid-3" style={grid3}>
             <Field label="Service Start Date" error={errors.startDate} required>
               <input type="date" value={form.startDate} onChange={e => set("startDate", e.target.value)} style={inp("startDate")} />
@@ -442,68 +420,38 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
               </Field>
             )}
 
-            <Field label="End Date (auto-calculated)">
-              <input value={endDate ? fmtDate(endDate) : ""} readOnly style={readOnly({ color: "#059669" })} placeholder="Set start date & frequency" />
+            <Field label="End Date (Auto-Calculated)">
+              <input value={endDate ? fmtDate(endDate) : ""} readOnly style={readOnly({ color: "var(--success)" })} placeholder="Set start date & frequency" />
             </Field>
 
-            <Field label="1st Reminder (days before)">
+            <Field label="1st Reminder (Days Before)">
               <input type="number" min="0" value={form.reminder1Days} onChange={e => set("reminder1Days", +e.target.value)} style={inp("")} />
             </Field>
-            <Field label="2nd Reminder (days before)">
+            <Field label="2nd Reminder (Days Before)">
               <input type="number" min="0" value={form.reminder2Days} onChange={e => set("reminder2Days", +e.target.value)} style={inp("")} />
             </Field>
-            <Field label="Final Reminder (days before)">
+            <Field label="Final Reminder (Days Before)">
               <input type="number" min="0" value={form.reminderFinalDays} onChange={e => set("reminderFinalDays", +e.target.value)} style={inp("")} />
             </Field>
           </div>
 
           {endDate && (
-            <div style={{ marginTop: 20, background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 10, padding: "16px 20px" }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 12 }}>📅 Reminder Preview</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 16 }}>
-                {[
-                  { label: "End Date",                          date: endDate,                       color: "#059669" },
-                  { label: `1st (${form.reminder1Days}d before)`,  date: rDate(form.reminder1Days),  color: "#374151" },
-                  { label: `2nd (${form.reminder2Days}d before)`,  date: rDate(form.reminder2Days),  color: "#374151" },
-                  { label: `Final (${form.reminderFinalDays}d)`,   date: rDate(form.reminderFinalDays), color: "#374151" },
-                ].map(({ label, date, color }) => (
-                  <div key={label} style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 10, color: "#6B7280", marginBottom: 4, fontWeight: 600 }}>{label}</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color }}>{fmtDate(date)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <ReminderPreview items={[
+                  { label: "End Date",                          date: endDate },
+                  { label: `1st (${form.reminder1Days}d before)`,  date: rDate(form.reminder1Days) },
+                  { label: `2nd (${form.reminder2Days}d before)`,  date: rDate(form.reminder2Days) },
+                  { label: `Final (${form.reminderFinalDays}d)`,   date: rDate(form.reminderFinalDays) },
+                ].map(({ label, date }) => ({ label, date: date ? fmtDate(date) : "" }))} />
           )}
         </Section>
 
         {/* ── Submit ── */}
-        <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 12, marginBottom: embedded ? 0 : 40 }}>
-          <button onClick={onCancel} style={{ ...cancelBtnStyle, color: LIME }}>Cancel</button>
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            style={{
-              ...saveBtnStyle,
-              background: saving ? "#90CAF9" : LIME,
-              color: "#fff",
-              cursor: saving ? "not-allowed" : "pointer",
-              display: "flex", alignItems: "center", gap: 8,
-              opacity: saving ? 0.85 : 1,
-            }}
-          >
-            {saving ? (
-              <>
-                <span style={{
-                  width: 14, height: 14, border: "2px solid #fff",
-                  borderTopColor: "transparent", borderRadius: "50%",
-                  display: "inline-block",
-                  animation: "spin 0.7s linear infinite",
-                }} />
-                Saving…
-              </>
-            ) : "✅ Create Renewal"}
+        {saveError && <div className="bo-err">{saveError}</div>}
+        <div className="bo-form-actions" style={{ borderTop: "1px solid var(--divider)", paddingTop: 20 }}>
+          <button type="button" className="bo-primary" onClick={handleSave} disabled={saving}>
+            {saving ? "Saving…" : "Create Renewal Item"}
           </button>
+          <button type="button" className="bo-secondary" onClick={onCancel}>Cancel</button>
         </div>
 
       </div>
@@ -512,32 +460,14 @@ export default function NewForm({ onSave, onCancel, embedded = false }) {
 }
 
 // ── Sub-components ────────────────────────────────────────
-function Section({ title, emoji, children }) {
-  return (
-    <div style={{ background: "#fff", borderRadius: 12, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", overflow: "visible" }}>
-      <div style={{ margin: "-24px -24px 22px", background: LIME, padding: "13px 24px", display: "flex", alignItems: "center", gap: 10 }}>
-        <span>{emoji}</span>
-        <span style={{ fontSize: 14, fontWeight: 700, color: "#fff" }}>{title}</span>
-      </div>
-      {children}
-    </div>
-  );
+function Section({ title, children }) {
+  return <FormSection title={title}>{children}</FormSection>;
 }
 
 function Field({ label, error, required, children }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <label style={{ fontSize: 12, fontWeight: 600, color: "#374151" }}>
-        {label} {required && <span style={{ color: "#EF4444" }}>*</span>}
-      </label>
-      {children}
-      {error && <span style={{ fontSize: 11, color: "#EF4444" }}>{error}</span>}
-    </div>
-  );
+  return <FormField label={label} error={error} required={required}>{children}</FormField>;
 }
 
 const grid2 = { gap: 16 }; // columns come from .rw-grid-2 (responsive.css)
 const grid3 = { gap: 16 }; // columns come from .rw-grid-3 (responsive.css)
 
-const cancelBtnStyle = { padding: "11px 24px", borderRadius: 10, border: "1.5px solid #E5E7EB", background: "#fff", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" };
-const saveBtnStyle   = { padding: "11px 28px", borderRadius: 10, border: "none", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };

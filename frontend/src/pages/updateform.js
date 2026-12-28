@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from "react";
-import Navbar from "../components/navbar";
 import { SearchInput } from "../components/ListControls";
 import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC } from "../components/EmployeePicker";
+import { normInput, normSelect, normReadOnly, FormSection, FormField, ReminderPreview } from "../bo/formKit";
 
-const LIME = "#1976d2";
 
 const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
 
@@ -54,7 +53,9 @@ const BLANK = {
 // ────────────────────────────────────────────────────────
 // UPDATE FORM  (Record Renewal Event)
 // ────────────────────────────────────────────────────────
-export default function UpdateForm({ onSave, onCancel, preSelectedItem = null }) {
+// embedded: just the form, for the Renewal Items record page (/?item=ID&update=1).
+// Otherwise a pop-up over Renewals Records.
+export default function UpdateForm({ onSave, onCancel, preSelectedItem = null, embedded = false }) {
   const [form,         setForm]         = useState(BLANK);
   const [errors,       setErrors]       = useState({});
   const [items,        setItems]        = useState([]);
@@ -63,6 +64,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
   const [employees,    setEmployees]    = useState([]);
   const [search,       setSearch]       = useState(""); // filters the item picker
   const [showPassword, setShowPassword] = useState(false);
+  const [saveError,    setSaveError]    = useState("");
   // Head of Admin — the default renewer (from the local role list).
   const [adminHead,    setAdminHead]    = useState(null);
 
@@ -260,7 +262,8 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
 
   // ── Submit ────────────────────────────────────────────
   const handleSave = async () => {
-    if (!validate()) return;
+    if (!validate()) { setSaveError("Fill in the fields marked in red."); return; }
+    setSaveError("");
     setLoading(true);
     try {
       const res  = await fetch(`${process.env.REACT_APP_API_URL}/api/renewal-events`, {
@@ -269,15 +272,10 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
         body:    JSON.stringify(form),
       });
       const data = await res.json();
-      if (!data.success) { alert(`❌ Error: ${data.message}`); return; }
-
-      const msg = form.renewal_required === "Discontinue"
-        ? `✅ Event recorded — ID: ${data.data.event_id}\n📦 Item moved to archive.`
-        : `✅ Event recorded — ID: ${data.data.event_id}`;
-      alert(msg);
+      if (!data.success) { setSaveError(data.message || "Could not record the event"); return; }
       onSave(data.data);
     } catch (err) {
-      alert("❌ Failed to save. Check your connection.");
+      setSaveError("Could not save. Check your connection.");
       console.error(err);
     } finally {
       setLoading(false);
@@ -285,70 +283,21 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
   };
 
   // ── Style helpers ─────────────────────────────────────
-  const inp = (name, extra = {}) => ({
-    border: `1.5px solid ${errors[name] ? "#EF4444" : "#E5E7EB"}`,
-    borderRadius: 8, padding: "9px 13px", fontSize: 14,
-    color: "#111", outline: "none", width: "100%",
-    boxSizing: "border-box", fontFamily: "inherit", ...extra,
-  });
-  const sel = (name) => ({
-    ...inp(name), cursor: "pointer", background: "#fff", appearance: "none",
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B7280' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
-    backgroundRepeat: "no-repeat", backgroundPosition: "right 10px center", paddingRight: 36,
-  });
-  const readOnly = (extra = {}) => inp("", { background: "#F9FAFB", color: "#6B7280", ...extra });
+  const inp = (name, extra = {}) => normInput(!!errors[name], extra);
+  const sel = (name) => normSelect(!!errors[name]);
+  const readOnly = (extra = {}) => normReadOnly(extra);
 
   const showRenewalFields = form.renewal_required === "Renew";
 
-  return (
-    <div
-      style={{
-        position: "fixed", inset: 0,
-        background: "rgba(0,0,0,0.5)",
-        backdropFilter: "blur(6px)",
-        WebkitBackdropFilter: "blur(6px)",
-        zIndex: 2147483647,
-        display: "flex", alignItems: "flex-start", justifyContent: "center",
-        overflowY: "auto",
-        padding: "24px 16px",
-      }}
-    >
-      <div
-        style={{
-          background: "#F3F4F6",
-          borderRadius: 16,
-          width: "100%",
-          maxWidth: 900,
-          boxShadow: "0 24px 64px rgba(0,0,0,0.25)",
-          marginBottom: 24,
-        }}
-      >
-        {/* ── Modal header ── */}
-        <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-          <div style={{ minWidth: 0, flex: "1 1 200px", wordBreak: "break-word" }}>
-            <div style={{ fontSize: 15, fontWeight: 700, color: "#fff" }}>
-              {preSelectedItem ? `Update — ${preSelectedItem.itemName}` : "Record Renewal Event"}
-            </div>
-            <div style={{ fontSize: 12, color: "rgba(255,255,255,0.7)", marginTop: 2 }}>
-              {preSelectedItem ? `${preSelectedItem.id} · ${preSelectedItem.category}` : "Log a renewal event against an existing item"}
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", marginLeft: "auto" }}>
-            <button onClick={handleSave} disabled={loading} style={{ background: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 700, color: LIME, cursor: "pointer", opacity: loading ? 0.7 : 1 }}>
-              {loading ? "Saving…" : "✅ Record Event"}
-            </button>
-            <button onClick={onCancel} style={{ background: "rgba(255,255,255,0.2)", border: "none", borderRadius: 8, width: 32, height: 32, cursor: "pointer", fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}>✕</button>
-          </div>
-        </div>
-
+  const body = (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
 
           {/* ══════════════════════════════════════════════
               SECTION 1 — Item Information
           ══════════════════════════════════════════════ */}
-          <Section title="Item Information" emoji="📋">
+          <Section title="Item Information">
                 <div className="rw-grid-2" style={grid2}>
-                  <Field label="Renewal Event ID (auto-generated)">
+                  <Field label="Renewal Event ID (Auto-Generated)">
                     <input value={nextId || "Auto-generated"} readOnly style={readOnly()} />
                   </Field>
 
@@ -372,14 +321,14 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                   <Field label="Category / Renewal Type">
                     <input value={form.category} readOnly style={readOnly()} placeholder="Auto-filled" />
                   </Field>
-                  <Field label="Sub-Category">
+                  <Field label="Subcategory">
                     <input value={form.subcategory} readOnly style={readOnly()} placeholder="Auto-filled" />
                   </Field>
                   <Field label="Previous Renewal Start Date">
                     <input value={form.prev_start_date ? fmtDate(form.prev_start_date) : ""} readOnly style={readOnly()} placeholder="Auto-filled" />
                   </Field>
                   <Field label="Previous Expiry Date">
-                    <input value={form.prev_expiry_date ? fmtDate(form.prev_expiry_date) : ""} readOnly style={readOnly({ color: "#B45309" })} placeholder="Auto-filled" />
+                    <input value={form.prev_expiry_date ? fmtDate(form.prev_expiry_date) : ""} readOnly style={readOnly({ color: "var(--warning)" })} placeholder="Auto-filled" />
                   </Field>
 
 
@@ -407,15 +356,15 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
 
                 {/* Credentials */}
                   {showRenewalFields && (
-                    <div style={{ marginTop: 16, background: "#FFF7ED", border: "1px solid #FED7AA", borderRadius: 10, padding: 14 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "#92400E", marginBottom: 12 }}>
-                        🔑 Credentials <span style={{ fontSize: 11, fontWeight: 400, color: "#B45309" }}>(visible to renewer only)</span>
+                    <div style={{ marginTop: 16, background: "var(--warning-bg)", border: "1px solid var(--warning-border)", borderRadius: 10, padding: 14 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--warning)", marginBottom: 12 }}>
+                        Credentials <span style={{ fontSize: 11, fontWeight: 400, color: "var(--warning)" }}>(visible to renewer only)</span>
                       </div>
                       <div className="rw-grid-2" style={grid2}>
                         <Field label="Username">
                           <input value={form.credentialUsername} onChange={e => set("credentialUsername", e.target.value)} style={inp("")} placeholder="admin@example.com" />
                         </Field>
-                        <Field label="Password (confidential)">
+                        <Field label="Password (Confidential)">
                           <div style={{ position: "relative" }}>
                             <input
                               type={showPassword ? "text" : "password"}
@@ -427,9 +376,9 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                             <button
                               type="button"
                               onClick={() => setShowPassword(p => !p)}
-                              style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "#6B7280" }}
+                              style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "var(--ink-muted)" }}
                             >
-                              {showPassword ? "🙈" : "👁️"}
+                              {showPassword ? "Hide" : "Show"}
                             </button>
                           </div>
                         </Field>
@@ -440,7 +389,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                   {/* Attachments */}
                   {showRenewalFields && (
                     <div style={{ marginTop: 16 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "#374151", marginBottom: 12 }}>📎 Attachments</div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--ink-strong)", marginBottom: 12 }}>Attachments</div>
                       <div className="rw-grid-2" style={grid2}>
                         {[1, 2].map(n => (
                           <Field key={n} label={`Attachment ${n}`}>
@@ -472,7 +421,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               SECTION 3 — Renewer Details
           ══════════════════════════════════════════════ */}
           {showRenewalFields && (
-            <Section title="Renewer Details" emoji="👤">
+            <Section title="Renewer Details">
               <div style={{ marginBottom: 16 }}>
                 <Field label="Select Renewer">
                   <EmployeePicker
@@ -495,7 +444,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               SECTION 4 — User Details
           ══════════════════════════════════════════════ */}
           {showRenewalFields && (
-            <Section title="User Details" emoji="👤">
+            <Section title="User Details">
               <div style={{ marginBottom: 16 }}>
                 <Field label="Employee Name">
                   <EmployeePicker
@@ -517,7 +466,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
 
               {/* CC multi-select */}
               <div style={{ marginTop: 16 }}>
-                <Field label="CC To (send mail)">
+                <Field label="CC To (Send Mail)">
                   <EmployeeMultiPicker
                     employees={employees}
                     value={form.ccRecipients}
@@ -526,7 +475,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                 placeholder="Search and add people to CC"
                   />
                   {form.ccRecipients.length > 0 && (
-                    <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4 }}>{form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected</div>
+                    <div style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}>{form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected</div>
                   )}
                 </Field>
               </div>
@@ -537,7 +486,7 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               SECTION 5 — New Renewal Details
           ══════════════════════════════════════════════ */}
           {showRenewalFields && (
-            <Section title="New Renewal Details" emoji="🔄">
+            <Section title="New Renewal Details">
               <div className="rw-grid-3" style={grid3}>
                 <Field label="New Renewal Date" error={errors.new_renewal_date} required>
                   <input type="date" value={form.new_renewal_date} onChange={e => set("new_renewal_date", e.target.value)} style={inp("new_renewal_date")} />
@@ -576,39 +525,29 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
                   </Field>
                 )}
 
-                <Field label="Expiry Date (auto-calculated)" error={errors.new_expiry_date}>
-                  <input value={newExpiry ? fmtDate(newExpiry) : ""} readOnly style={readOnly({ color: "#059669" })} placeholder="Auto-calculated" />
+                <Field label="Expiry Date (Auto-Calculated)" error={errors.new_expiry_date}>
+                  <input value={newExpiry ? fmtDate(newExpiry) : ""} readOnly style={readOnly({ color: "var(--success)" })} placeholder="Auto-calculated" />
                 </Field>
 
-                <Field label="1st Reminder (days before)">
+                <Field label="1st Reminder (Days Before)">
                   <input type="number" min="0" value={form.reminder1Days} onChange={e => set("reminder1Days", +e.target.value)} style={inp("")} />
                 </Field>
-                <Field label="2nd Reminder (days before)">
+                <Field label="2nd Reminder (Days Before)">
                   <input type="number" min="0" value={form.reminder2Days} onChange={e => set("reminder2Days", +e.target.value)} style={inp("")} />
                 </Field>
-                <Field label="Final Reminder (days before)">
+                <Field label="Final Reminder (Days Before)">
                   <input type="number" min="0" value={form.reminderFinalDays} onChange={e => set("reminderFinalDays", +e.target.value)} style={inp("")} />
                 </Field>
               </div>
 
               {/* Reminder preview */}
               {newExpiry && (
-                <div style={{ marginTop: 20, background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 10, padding: "16px 20px" }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 12 }}>📅 Reminder Preview</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 16 }}>
-                    {[
-                      { label: "New End Date",                                 date: newExpiry,                           color: "#059669" },
-                      { label: `1st (${form.reminder1Days}d before)`,          date: rDate(form.reminder1Days),           color: "#374151" },
-                      { label: `2nd (${form.reminder2Days}d before)`,          date: rDate(form.reminder2Days),           color: "#374151" },
-                      { label: `Final (${form.reminderFinalDays}d before)`,    date: rDate(form.reminderFinalDays),       color: "#374151" },
-                    ].map(({ label, date, color }) => (
-                      <div key={label} style={{ textAlign: "center" }}>
-                        <div style={{ fontSize: 10, color: "#6B7280", marginBottom: 4, fontWeight: 600 }}>{label}</div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color }}>{fmtDate(date)}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <ReminderPreview items={[
+                      { label: "New End Date",                                 date: newExpiry },
+                      { label: `1st (${form.reminder1Days}d before)`,          date: rDate(form.reminder1Days) },
+                      { label: `2nd (${form.reminder2Days}d before)`,          date: rDate(form.reminder2Days) },
+                      { label: `Final (${form.reminderFinalDays}d before)`,    date: rDate(form.reminderFinalDays) },
+                    ].map(({ label, date }) => ({ label, date: date ? fmtDate(date) : "" }))} />
               )}
             </Section>
           )}
@@ -617,9 +556,9 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               SECTION 6 — Payment & Other Details
           ══════════════════════════════════════════════ */}
           {showRenewalFields && (
-            <Section title="Payment & Other Details" emoji="💳">
+            <Section title="Payment & Other Details">
               <div className="rw-grid-2" style={grid2}>
-                <Field label="Authority (if applicable)">
+                <Field label="Authority (If Applicable)">
                   <input value={form.authority || ""} onChange={e => set("authority", e.target.value)} style={inp("")} placeholder="" />
                 </Field>
                 <Field label="Renewal Amount">
@@ -654,44 +593,45 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
               SECTION 7 — Closure Details
           ══════════════════════════════════════════════ */}
           {form.renewal_required === "Discontinue" && (
-            <Section title="Closure Details" emoji="⚠️">
+            <Section title="Closure Details">
               <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div style={{ background: "#FEE2E2", border: "1px solid #FECACA", borderRadius: 10, padding: "14px 16px", display: "flex", alignItems: "flex-start", gap: 10 }}>
-                  <span style={{ fontSize: 20 }}>⚠️</span>
-                  <div>
-                    <div style={{ fontWeight: 700, color: "#991B1B", fontSize: 14 }}>Marked as Closed</div>
-                    <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 3 }}>
-                      This item will be recorded as <strong>Closed</strong> and moved to Archive.
-                    </div>
-                  </div>
+                <div className="bo-callout danger" style={{ marginTop: 0 }}>
+                  <b>Marked as Closed</b>
+                  <div>This item will be recorded as closed and moved to Archive.</div>
                 </div>
-                <Field label="Reason for closing" error={errors.close_reason} required>
+                <Field label="Reason for Closing" error={errors.close_reason} required>
                   <textarea
                     value={form.close_reason || ""}
                     onChange={e => set("close_reason", e.target.value)}
                     placeholder="e.g. Service discontinued, replaced by another tool, contract ended…"
                     rows={3}
-                    style={{
-                      border: `1.5px solid ${errors.close_reason ? "#EF4444" : "#E5E7EB"}`,
-                      borderRadius: 8, padding: "9px 13px", fontSize: 14,
-                      color: "#111", outline: "none", width: "100%",
-                      boxSizing: "border-box", fontFamily: "inherit", resize: "vertical",
-                    }}
+                    style={inp("close_reason", { resize: "vertical" })}
                   />
                 </Field>
               </div>
             </Section>
           )}
 
-          {/* ── Footer action buttons ── */}
-          <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 12, marginBottom: 40 }}>
-            <button onClick={onCancel} style={cancelBtnStyle}>Cancel</button>
-            <button onClick={handleSave} disabled={loading} style={{ ...saveBtnStyle, opacity: loading ? 0.7 : 1 }}>
-              {loading ? "Saving…" : "✅ Record Event"}
+          {saveError && <div className="bo-err">{saveError}</div>}
+          <div className="bo-form-actions" style={{ borderTop: "1px solid var(--divider)", paddingTop: 20 }}>
+            <button type="button" className="bo-primary" onClick={handleSave} disabled={loading}>
+              {loading ? "Saving…" : form.renewal_required === "Discontinue" ? "Discontinue Item" : "Record Renewal"}
             </button>
+            <button type="button" className="bo-secondary" onClick={onCancel}>Cancel</button>
           </div>
-
         </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <div className="bo" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 1300, display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "24px 16px" }}>
+      <div className="bo-sheet" style={{ width: "100%", margin: 0 }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
+          <h2 className="bo-rec-name" style={{ margin: 0 }}>{preSelectedItem ? preSelectedItem.itemName : "Record Renewal"}</h2>
+          <button type="button" className="bo-secondary" onClick={onCancel}>Close</button>
+        </div>
+        {body}
       </div>
     </div>
   );
@@ -700,42 +640,14 @@ export default function UpdateForm({ onSave, onCancel, preSelectedItem = null })
 // ────────────────────────────────────────────────────────
 // Sub-components
 // ────────────────────────────────────────────────────────
-function Section({ title, emoji, children }) {
-  return (
-    <div style={{ background: "#fff", borderRadius: 12, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", overflow: "visible" }}>
-      <div style={{ margin: "-24px -24px 22px", background: LIME, padding: "13px 24px", display: "flex", alignItems: "center", gap: 10 }}>
-        <span>{emoji}</span>
-        <span style={{ fontSize: 14, fontWeight: 700, color: "#fff" }}>{title}</span>
-      </div>
-      {children}
-    </div>
-  );
+function Section({ title, children }) {
+  return <FormSection title={title}>{children}</FormSection>;
 }
 
 function Field({ label, error, required, children }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <label style={{ fontSize: 12, fontWeight: 600, color: "#374151" }}>
-        {label} {required && <span style={{ color: "#EF4444" }}>*</span>}
-      </label>
-      {children}
-      {error && <span style={{ fontSize: 11, color: "#EF4444" }}>{error}</span>}
-    </div>
-  );
+  return <FormField label={label} error={error} required={required}>{children}</FormField>;
 }
 
 const grid2 = { gap: 20 }; // columns come from .rw-grid-2 (responsive.css)
 const grid3 = { gap: 20 }; // columns come from .rw-grid-3 (responsive.css)
 
-const cancelBtnStyle = {
-  padding: "11px 24px", borderRadius: 10,
-  border: "1.5px solid #E5E7EB", background: "#fff",
-  color: "#374151", fontSize: 14, fontWeight: 600,
-  cursor: "pointer", fontFamily: "inherit",
-};
-const saveBtnStyle = {
-  padding: "11px 28px", borderRadius: 10,
-  border: "none", background: "#1976d2", color: "#fff",
-  fontSize: 14, fontWeight: 700, cursor: "pointer",
-  fontFamily: "inherit", display: "flex", alignItems: "center", gap: 8,
-};

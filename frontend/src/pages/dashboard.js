@@ -1,16 +1,19 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import Navbar, { NavbarButton } from "../components/navbar";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import NewForm from "./newform";
 import UpdateForm from "./updateform";
+import { UserContext } from "../context/UserContext";
 import { EmployeePicker, EmployeeMultiPicker, findEmployee, DEFAULT_CC, withFixedCc } from "../components/EmployeePicker";
+import TopBar from "../bo/TopBar";
+import Icon from "../bo/icons";
 import {
-  StatCards, FilterBar, SearchInput, FilterSelect, DateRangeFilter, ResultCount,
-  matchesSearch, inDateRange, uniqueValues,
-} from "../components/ListControls";
+  Pill, DateCell, filterRows, includesText, sortRows, useListState, ListPanel, ListTable, ActionMenu,
+  RecordPanel, downloadCsv,
+} from "../bo/ListKit";
+import { normInput, normSelect, normReadOnly, FormSection, FormField, ReminderPreview } from "../bo/formKit";
+import "../bo/bo.css";
 
-const API       = process.env.REACT_APP_API_URL;
-const LIME      = "#2563EB";
-const LIME_PALE = "#EFF6FF";
+const API = process.env.REACT_APP_API_URL;
 
 const FREQ_MONTHS = { Monthly: 1, Quarterly: 3, "Half Yearly": 6, Annually: 12 };
 const DEFAULT_REMIND = {
@@ -27,38 +30,26 @@ const FREQ_COUNT_OPTIONS = {
   Annually:      Array.from({ length: 5  }, (_, i) => ({ label: `${i + 1} Year${i > 0 ? "s" : ""}`,       value: (i + 1) * 12 })),
 };
 
-// ── 5 Status colours ──────────────────────────────────────
-const STATUS_COLOURS = {
-  due:         { bg: "#fcf700", text: "#374151", label: "Due"        },
-  overdue:     { bg: "#ee0606", text: "#991B1B", label: "Overdue"    },
-  not_yet_due: { bg: "#FFFFFF", text: "#6B7280", label: "Not Yet Due" },
+// ── Formats: 13 Nov 2026 · 07:00 · ₹2,63,663 · real minus ──────────────────
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fmtDate = (d) => {
+  if (!d) return "";
+  const x = new Date(d);
+  return isNaN(x) ? "" : `${String(x.getDate()).padStart(2, "0")} ${MONTHS[x.getMonth()]} ${x.getFullYear()}`;
 };
-
-// ── Helpers ───────────────────────────────────────────────
-const fmtDate     = (d) => d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
+const fmtTime = (d) => {
+  if (!d) return "";
+  const x = new Date(d);
+  return `${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`;
+};
+const fmtDateTime = (d) => (d ? `${fmtDate(d)}, ${fmtTime(d)}` : "");
+const money = (n) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
+const minus = (n) => (n < 0 ? `−${Math.abs(n)}` : String(n ?? 0));
 const fmtISO      = (d) => d ? new Date(d).toISOString().split("T")[0] : "";
 const addDays     = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
 const addMonths   = (d, n) => { const r = new Date(d); r.setMonth(r.getMonth() + n); return r; };
-const fmtCurr     = (n) => n != null && n !== "" ? `₹ ${Number(n).toLocaleString("en-IN")}` : "—";
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
 const toDay       = (d) => { const x = new Date(d); x.setHours(0,0,0,0); return x; };
-
-
-
-
-const actionBtn = {
-  border: "none",
-  borderRadius: 5,
-  padding: "4px 4px",
-  fontSize: 11,
-  fontWeight: 600,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-  whiteSpace: "nowrap",
-  lineHeight: 1.2,
-};
 
 // ────────────────────────────────────────────────────────
 // computeStatus
@@ -139,51 +130,12 @@ export function computeRenewerScore(renewerName, renewals, latestEventMap) {
 
 export function getStatus() { return "not_yet_due"; }
 
-// ── Status badge ──────────────────────────────────────────
+// Status pill, in the norm's words (kept as an export for other pages).
 export function StatusBadge({ status }) {
-  const c = STATUS_COLOURS[status] || STATUS_COLOURS.not_yet_due;
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, background: c.bg, color: c.text, padding: "3px 10px", borderRadius: 20, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", border: status === "not_yet_due" ? "1px solid #E5E7EB" : "none" }}>
-      <span style={{ width: 6, height: 6, borderRadius: "50%", background: c.text, flexShrink: 0 }} />
-      {c.label}
-    </span>
-  );
+  const word = { overdue: "Overdue", due: "Due", not_yet_due: "Not Yet Due" }[status] || "Not Yet Due";
+  const tone = { overdue: "danger", due: "info" }[status] || "";
+  return <span className={`bo-pill ${tone}`}>{word}</span>;
 }
-
-function DaysChip({ endDate }) {
-  if (!endDate) return null;
-  const d = daysBetween(new Date(), new Date(endDate));
-  if (d < 0) return <span style={{ color: "#9CA3AF", fontSize: 12 }}>{Math.abs(d)}d overdue</span>;
-  return <span style={{ color: d <= 7 ? "#EF4444" : d <= 30 ? "#F59E0B" : "#9CA3AF", fontSize: 12, fontWeight: 600 }}>in {d}d</span>;
-}
-
-function ScoreBadge({ score }) {
-  const isZero = score === 0;
-  const bg     = isZero ? "#F3F4F6" : "#FEE2E2";
-  const color  = isZero ? "#6B7280" : "#991B1B";
-  const label  = isZero ? "0" : `${score}`;
-
-  return (
-    <span style={{
-      display: "inline-flex", alignItems: "center", gap: 4,
-      background: bg, color, padding: "2px 8px",
-      borderRadius: 10, fontSize: 11, fontWeight: 700,
-      whiteSpace: "nowrap"
-    }}>
-      {!isZero && <span style={{ fontSize: 10 }}>▼</span>}
-      {label}
-    </span>
-  );
-}
-
-function TH({ children, className }) {
-  return (
-    <th className={className} style={{ padding: "11px 16px", fontSize: 11, fontWeight: 700, color: "#6B7280", textAlign: "left", letterSpacing: 0.6, textTransform: "uppercase", borderBottom: "1px solid #F3F4F6", whiteSpace: "nowrap" }}>
-      {children}
-    </th>
-  );
-}
-
 
 // ── Map DB renewal → frontend ─────────────────────────────
 const mapRenewal = (r) => ({
@@ -264,384 +216,15 @@ function buildLatestEventMap(events) {
   return map;
 }
 
-// ── Detail view helpers ───────────────────────────────────
-function DetailSection({ title, children }) {
-  return (
-    <div style={{ border: "1px solid #F3F4F6", borderRadius: 10, overflow: "visible" }}>
-      <div style={{ background: "#F9FAFB", padding: "8px 16px", fontSize: 12, fontWeight: 700, color: "#374151", borderBottom: "1px solid #F3F4F6" }}>{title}</div>
-      <div style={{ padding: 16 }}>{children}</div>
-    </div>
-  );
-}
-function DetailGrid({ cols = 3, children }) {
-  return (
-    <div className={cols >= 3 ? "rw-grid-3" : "rw-grid-2"} style={{ gap: "10px 24px" }}>
-      {children}
-    </div>
-  );
-}
-function DetailField({ label, value, mono, highlight }) {
-  return (
-    <div>
-      <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600 }}>{label}</div>
-      <div style={{ fontSize: 13, color: highlight ? "#059669" : "#111", fontWeight: highlight ? 700 : 500, marginTop: 2, fontFamily: mono ? "monospace" : "inherit" }}>
-        {value || "—"}
-      </div>
-    </div>
-  );
-}
-
-function PasswordField({ label, value }) {
-  return (
-    <div>
-      <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600 }}>{label}</div>
-      <div style={{ fontSize: 13, color: "#111", fontWeight: 500, marginTop: 2 }}>
-        {value ? "••••••••" : "—"}
-      </div>
-    </div>
-  );
-}
-
-// ────────────────────────────────────────────────────────
-// HISTORY MODAL
-// ────────────────────────────────────────────────────────
-// ─────────────────────────────────────────────────────────────────────────────
-// COMPLETE HistoryModal — drop-in replacement for dashboard.jsx
-// Requires: computeStatus, StatusBadge, fmtDate, fmtCurr, toDay
-// (all already defined in your dashboard.jsx)
-// ─────────────────────────────────────────────────────────────────────────────
-
-function HistoryModal({ renewal, onClose, onEdit }) {
-  const [events,  setEvents]  = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetch(`${API}/api/renewal-events?item_id=${renewal.id}`)
-      .then(r => r.json())
-      .then(d => { if (d.success) setEvents(d.data); })
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [renewal.id]);
-
-  const latestEvent  = events.length > 0 ? events[0] : null;
-  const latestStatus = computeStatus(renewal, latestEvent);
-
-  return (
-    <div
-      onClick={onClose}
-      className="rw-modal-backdrop"
-      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
-               backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
-               zIndex: 2147483647, display: "flex", alignItems: "center",
-               justifyContent: "center", padding: "24px 16px" }}
-    >
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 900,
-                 maxHeight: "90vh", overflowY: "auto",
-                 boxShadow: "0 24px 64px rgba(0,0,0,0.25)" }}
-      >
-
-        {/* ── Header ── */}
-        <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px",
-                      display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: "#fff" }}>{renewal.itemName}</div>
-            <div style={{ fontSize: 12, color: "#bfdbfe", marginTop: 2 }}>
-              {renewal.id} · {renewal.category}
-            </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <StatusBadge status={latestStatus} />
-            <button
-              onClick={onClose}
-              style={{ background: "rgba(255,255,255,0.2)", border: "none", borderRadius: 8,
-                       width: 32, height: 32, cursor: "pointer", fontSize: 16, display: "flex",
-                       alignItems: "center", justifyContent: "center", color: "#fff" }}
-            >✕</button>
-          </div>
-        </div>
-
-        <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 20 }}>
-
-          {/* ── Item Details ── */}
-          <DetailSection title="📋 Item Details">
-            <DetailGrid cols={3}>
-              <DetailField label="Item ID"     value={renewal.id}          mono />
-              <DetailField label="Category"    value={renewal.category} />
-              <DetailField label="Subcategory" value={renewal.subcategory} />
-              <DetailField label="Item Name"   value={renewal.itemName} />
-              <DetailField label="Vendor"      value={renewal.vendor} />
-              <DetailField label="Authority"   value={renewal.authority} />
-            </DetailGrid>
-
-            {/* Cost */}
-            <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6" }}>
-              <DetailGrid cols={3}>
-                <DetailField label="Cost"     value={fmtCurr(renewal.cost)} highlight />
-                <DetailField label="Currency" value={renewal.currency} />
-              </DetailGrid>
-            </div>
-
-            {/* Service Link */}
-         
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6" }}>
-                <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600, marginBottom: 4 }}>Service Link</div>
-                <a href={renewal.serviceLink} target="_blank" rel="noopener noreferrer"
-                   style={{ fontSize: 13, color: "#1976d2", textDecoration: "none", wordBreak: "break-all" }}>
-                  {renewal.serviceLink}
-                </a>
-              </div>
-            
-
-            {/* Description */}
-           
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6" }}>
-                <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600, marginBottom: 4 }}>
-                  Description & Remarks
-                </div>
-                <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
-                  {renewal.description}
-                </div>
-              </div>
-            
-
-            {/* Attachments */}
-          
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6" }}>
-                <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600, marginBottom: 8 }}>
-                  📎 Attachments
-                </div>
-                <DetailGrid cols={2}>
-                  {[1, 2].map(n => {
-                    const link = renewal[`attachment${n}Link`];
-                    return link ? (
-                      <div key={n}>
-                        <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600 }}>Attachment {n}</div>
-                        <a href={link} target="_blank" rel="noopener noreferrer"
-                           style={{ fontSize: 13, color: "#1976d2", textDecoration: "none", wordBreak: "break-all" }}>
-                          {link}
-                        </a>
-                      </div>
-                    ) : null;
-                  })}
-                </DetailGrid>
-              </div>
-            
-
-            {/* Credentials */}
-            {(renewal.credentialUsername || renewal.credentialPassword) && (
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6",
-                            background: "#FFF7ED", border: "1px solid #FED7AA",
-                            borderRadius: 8, padding: 12 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: "#92400E", marginBottom: 10 }}>
-                  🔐 Credentials
-                </div>
-                <DetailGrid cols={2}>
-                  <DetailField label="Username" value={renewal.credentialUsername} />
-                  <PasswordField label="Password" value={renewal.credentialPassword} />
-                </DetailGrid>
-              </div>
-            )}
-          </DetailSection>
-
-          {/* ── Renewer Details ── */}
-          <DetailSection title="👤 Renewer Details">
-            <DetailGrid cols={3}>
-              <DetailField label="Renewer Name"       value={renewal.renewerName} />
-              <DetailField label="Renewer Department" value={renewal.renewerDepartment} />
-              <DetailField label="Renewer Email"      value={renewal.renewerEmail} />
-            </DetailGrid>
-          </DetailSection>
-
-          {/* ── User Details ── */}
-          <DetailSection title="👤 User Details">
-            <DetailGrid cols={3}>
-              <DetailField label="Employee Name"     value={renewal.empName} />
-              <DetailField label="Employee ID"       value={renewal.empId} mono />
-              <DetailField label="Department"        value={renewal.department} />
-              <DetailField label="Designation"       value={renewal.designation} />
-              <DetailField label="Email"             value={renewal.email} />
-              <DetailField label="Reporting Manager" value={renewal.reportingManager} />
-            </DetailGrid>
-
-            {/* CC Recipients */}
-            {renewal.ccRecipients?.length > 0 && (
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6" }}>
-                <div style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 600, marginBottom: 8 }}>
-                  CC Recipients
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {renewal.ccRecipients.map(c => (
-                    <span key={c.id}
-                      style={{ background: "#DBEAFE", color: "#1e40af", padding: "3px 10px",
-                               borderRadius: 12, fontSize: 12, fontWeight: 600 }}>
-                      {c.name}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Warranty user */}
-            {renewal.category === "Warranty" && (renewal.userPerson || renewal.userDepartment) && (
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F3F4F6" }}>
-                <DetailGrid cols={2}>
-                  <DetailField label="Assigned User"   value={renewal.userPerson} />
-                  <DetailField label="User Department" value={renewal.userDepartment} />
-                </DetailGrid>
-              </div>
-            )}
-          </DetailSection>
-
-          {/* ── Reminders ── */}
-          <DetailSection title="🔔 Reminders">
-            <DetailGrid cols={3}>
-              <DetailField label="Start Date"     value={fmtDate(renewal.startDate)} />
-              <DetailField label="End Date"       value={fmtDate(renewal.endDate)} highlight />
-              <DetailField label="Frequency"      value={renewal.frequency} />
-              <DetailField label="Frequency Count" value={renewal.frequencyCount ? String(renewal.frequencyCount) : "—"} />
-              <DetailField label="1st Reminder"   value={renewal.reminder1Days   ? `${renewal.reminder1Days} days before`  : "—"} />
-              <DetailField label="2nd Reminder"   value={renewal.reminder2Days   ? `${renewal.reminder2Days} days before`  : "—"} />
-              <DetailField label="Final Reminder" value={renewal.reminderFinalDays ? `${renewal.reminderFinalDays} day before` : "—"} />
-              {renewal.reminder2Date && (
-                <DetailField label="2nd Reminder Date" value={fmtDate(renewal.reminder2Date)} />
-              )}
-            </DetailGrid>
-          </DetailSection>
-
-          {/* ── Renewal History table ── */}
-          <div style={{ border: "1px solid #F3F4F6", borderRadius: 10, overflow: "hidden" }}>
-            <div style={{ background: "#F9FAFB", padding: "8px 16px", fontSize: 12, fontWeight: 700,
-                          color: "#374151", borderBottom: "1px solid #F3F4F6",
-                          display: "flex", justifyContent: "space-between" }}>
-              <span>Renewal History</span>
-              <span style={{ color: "#9CA3AF", fontWeight: 400 }}>
-                {events.length} event{events.length !== 1 ? "s" : ""}
-              </span>
-            </div>
-
-            {loading ? (
-              <div style={{ padding: "30px 0", textAlign: "center", color: "#9CA3AF" }}>
-                Loading...
-              </div>
-            ) : events.length === 0 ? (
-              <div style={{ padding: "30px 0", textAlign: "center", color: "#9CA3AF", fontSize: 13 }}>
-                No renewal events recorded yet
-              </div>
-            ) : (
-              <div className="rw-table-wrap">
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <thead>
-                    <tr style={{ background: "#F9FAFB" }}>
-                      {["Event", "Renewal Req.", "Prev Expiry", "New Date", "New Expiry",
-                        "Amount", "Mode", "By", "On"].map(h => (
-                        <th key={h}
-                          style={{ padding: "9px 14px", fontSize: 10, fontWeight: 700,
-                                   color: "#9CA3AF", textAlign: "left", letterSpacing: 0.5,
-                                   textTransform: "uppercase", borderBottom: "1px solid #F3F4F6",
-                                   whiteSpace: "nowrap" }}>
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {events.map((ev, idx) => {
-                      const isLatest = idx === 0;
-
-                      // derive row status exactly as original code did
-                      let evStatus;
-                      if (ev.renewal_required === "No") {
-                        evStatus = "overdue";
-                      } else {
-                        const renewedOn  = ev.new_renewal_date ? toDay(new Date(ev.new_renewal_date)) : null;
-                        const prevExpiry = ev.prev_expiry_date ? toDay(new Date(ev.prev_expiry_date)) : null;
-                        evStatus = (renewedOn && prevExpiry && renewedOn <= prevExpiry)
-                          ? "done" : "done_delayed";
-                      }
-
-                      return (
-                        <tr
-                          key={ev._id}
-                          style={{ borderBottom: "1px solid #F9FAFB",
-                                   background: isLatest ? "#EFF6FF" : "transparent" }}
-                          onMouseEnter={e => e.currentTarget.style.filter = "brightness(0.97)"}
-                          onMouseLeave={e => e.currentTarget.style.filter = "none"}
-                        >
-                          <td style={{ padding: "11px 14px" }}>
-                            <div style={{ fontSize: 11, color: "#9CA3AF", fontFamily: "monospace" }}>
-                              {ev.event_id}
-                            </div>
-                            {isLatest && (
-                              <div style={{ fontSize: 9, color: "#059669", fontWeight: 700, marginTop: 1 }}>
-                                LATEST
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ padding: "11px 14px" }}>
-                            <span style={{
-                              background: ev.renewal_required === "Yes" ? "#DCFCE7" : "#FEE2E2",
-                              color:      ev.renewal_required === "Yes" ? "#166534" : "#991B1B",
-                              padding: "2px 8px", borderRadius: 10, fontSize: 11, fontWeight: 700
-                            }}>
-                              {ev.renewal_required || "—"}
-                            </span>
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 12, color: "#374151" }}>
-                            {fmtDate(ev.prev_expiry_date)}
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 12, color: "#374151" }}>
-                            {fmtDate(ev.new_renewal_date)}
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 12, color: "#059669", fontWeight: 600 }}>
-                            {fmtDate(ev.new_expiry_date)}
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 12, color: "#374151", whiteSpace: "nowrap" }}>
-                            {fmtCurr(ev.renewal_amount)}
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 12, color: "#374151" }}>
-                            {ev.payment_mode || "—"}
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 12, color: "#374151" }}>
-                            {ev.renewed_by || "—"}
-                          </td>
-                          <td style={{ padding: "11px 14px", fontSize: 11, color: "#9CA3AF" }}>
-                            {fmtDate(ev.createdAt)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* ── Footer ── */}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
-            <button onClick={onClose} style={cancelStyle}>Close</button>
-            <button onClick={onEdit}  style={saveStyle}>✏️ Edit Item</button>
-          </div>
-
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ────────────────────────────────────────────────────────
-// EDIT MODAL
-// ────────────────────────────────────────────────────────
-
-
-function EditModal({ renewal, categories: categoriesProp, onClose, onSaved }) {
+// Edit an item: the body of /?item=ID&edit=1.
+function EditForm({ renewal, categories: categoriesProp, onClose, onSaved }) {
   const [employees,    setEmployees]    = useState([]);
   const [categories,  setCategories]  = useState(categoriesProp || []);
   const [saving,       setSaving]       = useState(false);
   const [errors,       setErrors]       = useState({});
   const [words,        setWords]        = useState(0);
   const [showPassword, setShowPassword] = useState(false);
+  const [saveError,    setSaveError]    = useState("");
  
   const [form, setForm] = useState({
     // Item
@@ -788,7 +371,8 @@ useEffect(() => {
   };
  
   const handleSave = async () => {
-    if (!validate()) return;
+    if (!validate()) { setSaveError("Fill in the fields marked in red."); return; }
+    setSaveError("");
     setSaving(true);
     try {
       const res  = await fetch(`${API}/api/renewals/${renewal.id}`, {
@@ -797,10 +381,10 @@ useEffect(() => {
         body: JSON.stringify({ ...form, endDate }),
       });
       const data = await res.json();
-      if (data.success) { onSaved(); onClose(); }
-      else alert(`❌ ${data.message}`);
+      if (data.success) onSaved();
+      else setSaveError(data.message || "Could not save the item");
     } catch (err) {
-      alert("❌ Failed to save");
+      setSaveError("Could not save. Check your connection.");
       console.error(err);
     } finally {
       setSaving(false);
@@ -808,59 +392,19 @@ useEffect(() => {
   };
  
   // ── style helpers ────────────────────────────────────────────────────────
-  const inp = (name, extra = {}) => ({
-    border: `1.5px solid ${errors[name] ? "#EF4444" : "#E5E7EB"}`,
-    borderRadius: 8, padding: "8px 12px", fontSize: 13, color: "#111",
-    outline: "none", width: "100%", boxSizing: "border-box", fontFamily: "inherit", ...extra,
-  });
-  const sel = (name) => ({
-    ...inp(name), cursor: "pointer", background: "#fff", appearance: "none",
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B7280' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
-    backgroundRepeat: "no-repeat", backgroundPosition: "right 10px center", paddingRight: 32,
-  });
-  const ro = (extra = {}) => inp("", { background: "#F9FAFB", color: "#6B7280", ...extra });
+  const inp = (name, extra = {}) => normInput(!!errors[name], extra);
+  const sel = (name) => normSelect(!!errors[name]);
+  const ro = (extra = {}) => normReadOnly(extra);
  
   // Form grids use the responsive rw-grid-2 / rw-grid-3 classes (collapse on phones).
  
   return (
-    <div
-      onClick={onClose}
-      className="rw-modal-backdrop"
-      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
-               backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
-               zIndex: 2147483647, display: "flex", alignItems: "center",
-               justifyContent: "center", padding: "24px 16px" }}
-    >
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 820,
-                 maxHeight: "90vh", overflowY: "auto",
-                 boxShadow: "0 24px 64px rgba(0,0,0,0.25)" }}
-      >
- 
-        {/* ── Header ── */}
-        <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px",
-                      display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: "#fff" }}>Edit Renewal</div>
-            <div style={{ fontSize: 12, color: "#bfdbfe", marginTop: 2 }}>
-              {renewal.id} · {renewal.itemName}
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            style={{ background: "rgba(255,255,255,0.2)", border: "none", borderRadius: 8,
-                     width: 32, height: 32, cursor: "pointer", fontSize: 16, display: "flex",
-                     alignItems: "center", justifyContent: "center", color: "#fff" }}
-          >✕</button>
-        </div>
- 
-        <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 20 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
  
           {/* ══════════════════════════════════════════════════════════════
               SECTION 1 — Item Details
           ══════════════════════════════════════════════════════════════ */}
-          <ESection title="📋 Item Details">
+          <ESection title="Item Details">
  
             {/* Row: Item ID + Category */}
             <div className="rw-grid-2">
@@ -875,7 +419,7 @@ useEffect(() => {
               >
                 <option value="">Choose category</option>
                 {categories.length === 0 && form.category && (
-                  <option value={form.category}>{form.category} (loading...)</option>
+                  <option value={form.category}>{form.category} (loading…)</option>
                 )}
                 {form.category && categories.length > 0 && !categories.find(c => c.name === form.category) && (
                   <option value={form.category}>{form.category}</option>
@@ -948,7 +492,7 @@ useEffect(() => {
                   onChange={e => set("description", e.target.value)}
                   style={{ ...inp("description"), resize: "vertical", minHeight: 70 }}
                 />
-                <div style={{ fontSize: 11, color: words > 150 ? "#EF4444" : "#9CA3AF",
+                <div style={{ fontSize: 11, color: words > 150 ? "var(--danger)" : "var(--ink-subtle)",
                               textAlign: "right", marginTop: 2 }}>
                   {words} / 150 words
                 </div>
@@ -956,11 +500,11 @@ useEffect(() => {
             </div>
  
             {/* Credentials */}
-            <div style={{ marginTop: 14, background: "#FFF7ED", border: "1px solid #FED7AA",
+            <div style={{ marginTop: 14, background: "var(--warning-bg)", border: "1px solid var(--warning-border)",
                           borderRadius: 10, padding: 14 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#92400E", marginBottom: 12 }}>
-                🔐 Credentials{" "}
-                <span style={{ fontSize: 11, fontWeight: 400, color: "#B45309" }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--warning)", marginBottom: 12 }}>
+                Credentials{" "}
+                <span style={{ fontSize: 11, fontWeight: 400, color: "var(--warning)" }}>
                   (visible to renewer only)
                 </span>
               </div>
@@ -973,7 +517,7 @@ useEffect(() => {
                     placeholder="admin@example.com"
                   />
                 </EField>
-                <EField label="Password (confidential)">
+                <EField label="Password (Confidential)">
                   <div style={{ position: "relative" }}>
                     <input
                       type={showPassword ? "text" : "password"}
@@ -987,9 +531,9 @@ useEffect(() => {
                       onClick={() => setShowPassword(p => !p)}
                       style={{ position: "absolute", right: 10, top: "50%",
                                transform: "translateY(-50%)", background: "none",
-                               border: "none", cursor: "pointer", fontSize: 14, color: "#6B7280" }}
+                               border: "none", cursor: "pointer", fontSize: 14, color: "var(--ink-muted)" }}
                     >
-                      {showPassword ? "🙈" : "👁️"}
+                      {showPassword ? "Hide" : "Show"}
                     </button>
                   </div>
                 </EField>
@@ -998,8 +542,8 @@ useEffect(() => {
  
             {/* Attachments */}
             <div style={{ marginTop: 14 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#374151", marginBottom: 10 }}>
-                📎 Attachments (optional)
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--ink-strong)", marginBottom: 10 }}>
+                Attachments (optional)
               </div>
               {[1, 2].map(n => (
                 <div key={n} style={{ marginBottom: n === 1 ? 12 : 0 }}>
@@ -1021,7 +565,7 @@ useEffect(() => {
           {/* ══════════════════════════════════════════════════════════════
               SECTION 2 — Renewer Details
           ══════════════════════════════════════════════════════════════ */}
-          <ESection title="👤 Renewer Details">
+          <ESection title="Renewer Details">
             <EField label="Select Renewer">
               <EmployeePicker
                 employees={employees}
@@ -1046,7 +590,7 @@ useEffect(() => {
           {/* ══════════════════════════════════════════════════════════════
               SECTION 3 — User Details
           ══════════════════════════════════════════════════════════════ */}
-          <ESection title="👤 User Details">
+          <ESection title="User Details">
             <EField label="Employee">
               <EmployeePicker
                 employees={employees}
@@ -1075,7 +619,7 @@ useEffect(() => {
  
             {/* CC multi-select */}
             <div style={{ marginTop: 14 }}>
-              <EField label="CC To (send mail)">
+              <EField label="CC To (Send Mail)">
                 <EmployeeMultiPicker
                   employees={employees}
                   value={form.ccRecipients}
@@ -1084,7 +628,7 @@ useEffect(() => {
                 placeholder="Search and add people to CC"
                 />
                 {form.ccRecipients.length > 0 && (
-                  <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4 }}>
+                  <div style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}>
                     {form.ccRecipients.length} person{form.ccRecipients.length > 1 ? "s" : ""} selected
                   </div>
                 )}
@@ -1112,7 +656,7 @@ useEffect(() => {
           {/* ══════════════════════════════════════════════════════════════
               SECTION 4 — Reminders
           ══════════════════════════════════════════════════════════════ */}
-          <ESection title="🔔 Reminders">
+          <ESection title="Reminders">
             <div className="rw-grid-3">
  
               <EField label="Start Date *" error={errors.startDate}>
@@ -1167,16 +711,16 @@ useEffect(() => {
                 </EField>
               )}
  
-              <EField label="End Date (auto-calculated)">
+              <EField label="End Date (Auto-Calculated)">
                 <input
                   value={endDate ? fmtDate(endDate) : ""}
                   readOnly
-                  style={ro({ color: "#059669" })}
+                  style={ro({ color: "var(--success)" })}
                   placeholder="Set start date & frequency"
                 />
               </EField>
  
-              <EField label="1st Reminder (days before)">
+              <EField label="1st Reminder (Days Before)">
                 <input
                   type="number" min="0"
                   value={form.reminder1Days}
@@ -1184,7 +728,7 @@ useEffect(() => {
                   style={inp("")}
                 />
               </EField>
-              <EField label="2nd Reminder (days before)">
+              <EField label="2nd Reminder (Days Before)">
                 <input
                   type="number" min="0"
                   value={form.reminder2Days}
@@ -1192,7 +736,7 @@ useEffect(() => {
                   style={inp("")}
                 />
               </EField>
-              <EField label="Final Reminder (days before)">
+              <EField label="Final Reminder (Days Before)">
                 <input
                   type="number" min="0"
                   value={form.reminderFinalDays}
@@ -1204,646 +748,665 @@ useEffect(() => {
  
             {/* Reminder preview */}
             {endDate && (
-              <div style={{ marginTop: 14, background: "#EFF6FF", border: "1px solid #BFDBFE",
-                            borderRadius: 10, padding: "12px 16px" }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: "#1e40af", marginBottom: 10 }}>
-                  📅 Reminder Preview
-                </div>
-                <div className="rw-cards" style={{ gap: 12, marginBottom: 0 }}>
-                  {[
-                    { label: "End Date",                              date: endDate,                        color: "#059669" },
-                    { label: `1st (${form.reminder1Days}d before)`,   date: rDate(form.reminder1Days),      color: "#374151" },
-                    { label: `2nd (${form.reminder2Days}d before)`,   date: rDate(form.reminder2Days),      color: "#374151" },
-                    { label: `Final (${form.reminderFinalDays}d)`,    date: rDate(form.reminderFinalDays),  color: "#374151" },
-                  ].map(({ label, date, color }) => (
-                    <div key={label} style={{ textAlign: "center" }}>
-                      <div style={{ fontSize: 10, color: "#6B7280", marginBottom: 3, fontWeight: 600 }}>
-                        {label}
-                      </div>
-                      <div style={{ fontSize: 12, fontWeight: 700, color }}>
-                        {fmtDate(date)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <ReminderPreview items={[
+                    { label: "End Date",                              date: endDate },
+                    { label: `1st (${form.reminder1Days}d before)`,   date: rDate(form.reminder1Days) },
+                    { label: `2nd (${form.reminder2Days}d before)`,   date: rDate(form.reminder2Days) },
+                    { label: `Final (${form.reminderFinalDays}d)`,    date: rDate(form.reminderFinalDays) },
+                  ].map(({ label, date }) => ({ label, date: date ? fmtDate(date) : "" }))} />
             )}
           </ESection>
  
  
-          {/* ── Footer ── */}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, paddingTop: 8 }}>
-            <button onClick={onClose} style={cancelStyle}>Cancel</button>
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              style={{ ...saveStyle, opacity: saving ? 0.7 : 1, cursor: saving ? "not-allowed" : "pointer" }}
-            >
-              {saving ? "Saving..." : "💾 Save Changes"}
-            </button>
+          {saveError && <div className="bo-err">{saveError}</div>}
+          <div className="bo-form-actions" style={{ borderTop: "1px solid var(--divider)", paddingTop: 20 }}>
+            <button type="button" className="bo-primary" onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Changes"}</button>
+            <button type="button" className="bo-secondary" onClick={onClose}>Cancel</button>
           </div>
- 
         </div>
-      </div>
-    </div>
   );
 }
  
-// ─────────────────────────────────────────────────────────────────────────────
-// ESection + EField — local sub-components for EditModal
-// Add these to dashboard.jsx near MSection / MField
-// ─────────────────────────────────────────────────────────────────────────────
+// Field groups of the edit form.
  
 function ESection({ title, children }) {
-  return (
-    <div style={{ border: "1px solid #F3F4F6", borderRadius: 10, overflow: "visible" }}>
-      <div style={{ background: "#F9FAFB", padding: "8px 16px", fontSize: 12, fontWeight: 700,
-                    color: "#374151", borderBottom: "1px solid #F3F4F6" }}>
-        {title}
-      </div>
-      <div style={{ padding: 16 }}>{children}</div>
-    </div>
-  );
+  return <FormSection title={title}>{children}</FormSection>;
 }
  
+// "Category *" → a label with a red asterisk.
 function EField({ label, error, children }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <label style={{ fontSize: 11, fontWeight: 600, color: "#6B7280" }}>{label}</label>
-      {children}
-      {error && <span style={{ fontSize: 11, color: "#EF4444" }}>{error}</span>}
-    </div>
-  );
+  const required = label.endsWith(" *");
+  return <FormField label={required ? label.slice(0, -2) : label} error={error} required={required}>{children}</FormField>;
 }
-
-// ── Shared modal sub-components ───────────────────────────
-function MSection({ title, children }) {
-  return (
-    <div style={{ border: "1px solid #F3F4F6", borderRadius: 10, overflow: "hidden" }}>
-      <div style={{ background: "#F9FAFB", padding: "8px 16px", fontSize: 12, fontWeight: 700, color: "#374151", borderBottom: "1px solid #F3F4F6" }}>{title}</div>
-      <div style={{ padding: 16 }}>{children}</div>
-    </div>
-  );
-}
-function MField({ label, error, children }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <label style={{ fontSize: 11, fontWeight: 600, color: "#6B7280" }}>{label}</label>
-      {children}
-      {error && <span style={{ fontSize: 11, color: "#EF4444" }}>{error}</span>}
-    </div>
-  );
-}
-
-const g2 = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 };
-const g3 = { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 };
-const cancelStyle = { padding: "10px 22px", borderRadius: 8, border: "1.5px solid #E5E7EB", background: "#fff", color: "#374151", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" };
-const saveStyle   = { padding: "10px 26px", borderRadius: 8, border: "none", background: LIME, color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
 
 // ────────────────────────────────────────────────────────
-// DASHBOARD
+// RENEWAL ITEMS MASTER — Brisk Olive norm (like Tickets / Travel):
+//   /                       active items (list page)
+//   /?tab=archived          archive
+//   /?item=ID               record page (active or archived)
+//   /?item=ID&edit=1        edit the item
+//   /?item=ID&update=1      record a renewal (also the old ?update=ID email link)
+//   /?new=1                 new item
 // ────────────────────────────────────────────────────────
-export default function Dashboard({ categories = [], onNew, onEdit, onSelect, onUpdate, onNavigateUpdateForm }) {
-  const [renewals,        setRenewals]        = useState([]);
-  const [archived,        setArchived]        = useState([]);
-  const [latestEventMap,  setLatestEventMap]  = useState({});
-  const [loading,         setLoading]         = useState(true);
-  const [search,          setSearch]          = useState("");
-  const [statusF,         setStatusF]         = useState("all");
-  const [catF,            setCatF]            = useState("all");
-  const [employeeF,        setEmployeeF]        = useState("all");
-  const [dateFrom,        setDateFrom]        = useState("");
-  const [dateTo,          setDateTo]          = useState("");
-  const [historyMode,     setHistoryMode]     = useState(null);
-  const [editMode,        setEditMode]        = useState(null);
-  const [createMode,      setCreateMode]      = useState(false);
-  const [tab,             setTab]             = useState("active");
-  const [updateItem,      setUpdateItem]      = useState(null);
-  const [discontinueItem, setDiscontinueItem] = useState(null);
-  
-  
+
+const STATUS_WORD = { overdue: "Overdue", due: "Due", not_yet_due: "Not Yet Due" };
+const STATUS_TONE = { overdue: "danger", due: "info", not_yet_due: "" };
+const STATUS_ORDER = { overdue: 0, due: 1, not_yet_due: 2 };
+
+// The date computeStatus works from: the latest renewal's new expiry if it
+// was renewed, else the item's end date.
+const nextDate = (r, ev) => (ev && ev.renewal_required === "Yes" && ev.new_expiry_date ? ev.new_expiry_date : r.endDate) || "";
+const dayTime = (d) => { const t = d ? toDay(new Date(d)).getTime() : NaN; return Number.isNaN(t) ? Infinity : t; };
+const ymd = (d) => (d ? fmtISO(d) : "");
+const todayYmd = () => fmtISO(toDay(new Date()));
+const inMonth = (d, offset) => {
+  if (!d) return false;
+  const x = new Date(d), n = new Date();
+  const m = new Date(n.getFullYear(), n.getMonth() + offset, 1);
+  return x.getFullYear() === m.getFullYear() && x.getMonth() === m.getMonth();
+};
+const monthName = (d) => (d ? fmtDate(d).replace(/^\d+\s/, "") : "No Date");
+const durationLabel = (r) =>
+  (FREQ_COUNT_OPTIONS[r.frequency] || []).find((o) => o.value === r.frequencyCount)?.label || "";
+const reminderOn = (r, days, ev) => {
+  const end = nextDate(r, ev);
+  return end && days != null ? fmtDate(addDays(new Date(end), -days)) : "";
+};
+const dueIn = (d) => {
+  if (!d) return "";
+  const n = daysBetween(toDay(new Date()), toDay(new Date(d)));
+  if (n < 0) return `${Math.abs(n)} day${n === -1 ? "" : "s"} overdue`;
+  if (n === 0) return "Today";
+  return `In ${n} day${n === 1 ? "" : "s"}`;
+};
+
+const ACTIVE_KPIS = [
+  { key: "all", label: "Total", test: () => true },
+  { key: "not_yet_due", label: "Not Yet Due", test: (r) => r._status === "not_yet_due" },
+  { key: "due", label: "Due", tone: "info", test: (r) => r._status === "due" },
+  { key: "overdue", label: "Overdue", tone: "danger", test: (r) => r._status === "overdue" },
+];
+const ARCHIVE_KPIS = [{ key: "all", label: "Total", test: () => true }];
+
+const FREQUENCIES = ["Monthly", "Quarterly", "Half Yearly", "Annually", "Other"];
+const byValue = (list, key, label) =>
+  [...new Set(list.map((r) => r[key]).filter(Boolean))].sort().map((v) => ({ key: `${key}:${v}`, label: v, test: (r) => r[key] === v }));
+
+function filterGroupsFor(archive, list) {
+  const category = { key: "category", label: "Category", options: byValue(list, "category") };
+  if (archive) {
+    return [
+      category,
+      {
+        key: "closed", label: "Closed", options: [
+          { key: "c:month", label: "Closed This Month", test: (r) => inMonth(r.closedAt, 0) },
+          { key: "c:last", label: "Closed Last Month", test: (r) => inMonth(r.closedAt, -1) },
+          { key: "c:year", label: "Closed This Year", test: (r) => r.closedAt && new Date(r.closedAt).getFullYear() === new Date().getFullYear() },
+        ],
+      },
+    ];
+  }
+  return [
+    {
+      key: "status", label: "Status", options: [
+        { key: "s:not_yet_due", label: "Not Yet Due", test: (r) => r._status === "not_yet_due" },
+        { key: "s:due", label: "Due", test: (r) => r._status === "due" },
+        { key: "s:overdue", label: "Overdue", test: (r) => r._status === "overdue" },
+      ],
+    },
+    category,
+    { key: "frequency", label: "Frequency", options: FREQUENCIES.map((f) => ({ key: `f:${f}`, label: f, test: (r) => r.frequency === f })) },
+    {
+      key: "next", label: "Next Renewal", options: [
+        { key: "n:7", label: "Next 7 Days", test: (r) => r._next >= todayYmd() && daysBetween(toDay(new Date()), toDay(new Date(r._next))) <= 7 },
+        { key: "n:30", label: "Next 30 Days", test: (r) => r._next >= todayYmd() && daysBetween(toDay(new Date()), toDay(new Date(r._next))) <= 30 },
+        { key: "n:month", label: "This Month", test: (r) => inMonth(r._next, 0) },
+        { key: "n:next", label: "Next Month", test: (r) => inMonth(r._next, 1) },
+        { key: "n:past", label: "Date Passed", test: (r) => !!r._next && r._next < todayYmd() },
+      ],
+    },
+  ];
+}
+
+const ACTIVE_GROUP_BYS = [
+  { key: "status", label: "Status", value: (r) => STATUS_WORD[r._status] },
+  { key: "category", label: "Category", value: (r) => r.category || "Not Set" },
+  { key: "subcategory", label: "Subcategory", value: (r) => r.subcategory || "Not Set" },
+  { key: "renewer", label: "Renewer", value: (r) => r.renewerName || "Not Set" },
+  { key: "frequency", label: "Frequency", value: (r) => r.frequency || "Not Set" },
+  { key: "month", label: "Next Renewal Month", value: (r) => monthName(r._next) },
+];
+const ARCHIVE_GROUP_BYS = [
+  { key: "category", label: "Category", value: (r) => r.category || "Not Set" },
+  { key: "renewer", label: "Responsible", value: (r) => r.responsible || "Not Set" },
+  { key: "month", label: "Closed Month", value: (r) => monthName(r.closedAt) },
+];
+
+const SEARCH_FIELDS = [
+  { field: "all", label: "Item" },
+  { field: "renewer", label: "Renewer" },
+  { field: "vendor", label: "Vendor" },
+  { field: "user", label: "User" },
+];
+const searchMatch = (r, field, q) => {
+  if (field === "renewer") return includesText(q, r.renewerName, r.renewerEmail);
+  if (field === "vendor") return includesText(q, r.vendor);
+  if (field === "user") return includesText(q, r.empName, r.userPerson);
+  return includesText(q, r.id, r.itemName, r.vendor, r.category, r.subcategory, r.renewerName, r.empName, r.description);
+};
+
+const idNum = (r) => +((r.id || "").match(/(\d+)$/) || [])[1] || 0;
+const StatusPill = ({ status }) => <Pill tone={STATUS_TONE[status]}>{STATUS_WORD[status]}</Pill>;
+const Score = ({ value }) => <span className={value < 0 ? "bo-neg" : undefined} style={{ fontWeight: 600 }}>{minus(value)}</span>;
+
+const COMMON_COLUMNS = {
+  id: { key: "id", label: "Item ID", sortValue: idNum, cell: (r) => <span className="bo-strong">{r.id}</span> },
+  item: {
+    key: "item", label: "Item", className: "bo-wrap", sortValue: (r) => r.itemName.toLowerCase(),
+    cell: (r) => <><span style={{ color: "var(--ink-body)" }}>{r.itemName}</span>{r.subcategory && <span className="bo-sub">{r.subcategory}</span>}</>,
+  },
+  category: { key: "category", label: "Category", sortValue: (r) => r.category.toLowerCase(), cell: (r) => r.category || <span className="bo-dash">—</span> },
+  cost: { key: "cost", label: "Cost", num: true, className: "bo-num", sortValue: (r) => +r.cost || 0, cell: (r) => (r.cost ? money(r.cost) : <span className="bo-dash">—</span>) },
+};
+const ACTIVE_COLUMNS = [
+  COMMON_COLUMNS.id,
+  COMMON_COLUMNS.item,
+  COMMON_COLUMNS.category,
+  { key: "renewer", label: "Renewer", sortValue: (r) => r.renewerName.toLowerCase(), cell: (r) => r.renewerName || <span className="bo-dash">—</span> },
+  { key: "start", label: "Service Start", num: true, className: "bo-num", sortValue: (r) => r.startDate, cell: (r) => <DateCell date={r.startDate && fmtDate(r.startDate)} /> },
+  { key: "next", label: "Next Renewal", num: true, className: "bo-num", sortValue: (r) => dayTime(r._next), cell: (r) => <DateCell date={r._next && fmtDate(r._next)} time={dueIn(r._next)} /> },
+  { key: "status", label: "Status", sortValue: (r) => STATUS_ORDER[r._status], cell: (r) => <StatusPill status={r._status} /> },
+  { key: "score", label: "Score", num: true, className: "bo-num", sortValue: (r) => r._score, cell: (r) => <Score value={r._score} /> },
+  COMMON_COLUMNS.cost,
+  { key: "recorded", label: "Recorded On", num: true, className: "bo-num", sortValue: (r) => +new Date(r.createdAt || 0), cell: (r) => <DateCell date={r.createdAt && fmtDate(r.createdAt)} time={r.createdAt && fmtTime(r.createdAt)} /> },
+];
+const ARCHIVE_COLUMNS = [
+  COMMON_COLUMNS.id,
+  COMMON_COLUMNS.item,
+  COMMON_COLUMNS.category,
+  { key: "responsible", label: "Responsible", sortValue: (r) => r.responsible.toLowerCase(), cell: (r) => r.responsible || <span className="bo-dash">—</span> },
+  { key: "end", label: "End Date", num: true, className: "bo-num", sortValue: (r) => r.endDate, cell: (r) => <DateCell date={r.endDate && fmtDate(r.endDate)} /> },
+  { key: "closed", label: "Closed On", num: true, className: "bo-num", sortValue: (r) => +new Date(r.closedAt || 0), cell: (r) => <DateCell date={r.closedAt && fmtDate(r.closedAt)} /> },
+  COMMON_COLUMNS.cost,
+];
+
+// Active list default: Overdue, Due, Not Yet Due; earliest date first.
+const byUrgency = (a, b) => STATUS_ORDER[a._status] - STATUS_ORDER[b._status] || dayTime(a._next) - dayTime(b._next);
+const byClosed = (a, b) => new Date(b.closedAt || 0) - new Date(a.closedAt || 0);
+
+export default function Dashboard() {
+  const { user } = useContext(UserContext);
+  const [params, setParams] = useSearchParams();
+  const archive = params.get("tab") === "archived";
+  const legacyUpdate = params.get("update");
+  const itemId = params.get("item") || (legacyUpdate && legacyUpdate !== "1" ? legacyUpdate : null);
+  const mode = params.get("edit") ? "edit" : legacyUpdate ? "update" : "view";
+  const isNew = params.get("new") === "1";
+  const listName = archive ? "Archive" : "Renewal Items";
+  const go = (extra = {}) => setParams({ ...(archive ? { tab: "archived" } : {}), ...extra });
+
+  const [renewals, setRenewals] = useState([]);
+  const [archived, setArchived] = useState([]);
+  const [latestEventMap, setLatestEventMap] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const list = useListState([archive]);
+  const { view, sort, selected, reset } = list;
 
   const fetchRenewals = useCallback(async () => {
     try {
-      setLoading(true);
       const [renewRes, arRes, evRes] = await Promise.all([
         fetch(`${API}/api/renewals`),
         fetch(`${API}/api/renewals/archived/list`),
         fetch(`${API}/api/renewal-events`),
       ]);
-      const renewData = await renewRes.json();
-      const arData    = await arRes.json();
-      const evData    = await evRes.json();
-
+      const [renewData, arData, evData] = await Promise.all([renewRes.json(), arRes.json(), evRes.json()]);
       if (renewData.success) setRenewals(renewData.data.map(mapRenewal));
-      if (arData.success)    setArchived(arData.data.map(mapRenewal));
-      if (evData.success)    setLatestEventMap(buildLatestEventMap(evData.data));
+      if (arData.success) setArchived(arData.data.map(mapRenewal));
+      if (evData.success) setLatestEventMap(buildLatestEventMap(evData.data));
+      setLoadError(renewData.success ? "" : renewData.message || "Could not load renewal items");
     } catch (err) {
-      console.error("Failed to fetch renewals:", err);
+      setLoadError("Could not load renewal items. Check your connection.");
     } finally {
       setLoading(false);
     }
   }, []);
 
-  const handleDiscontinue = async (renewal) => {
-  try {
-    const res = await fetch(`${API}/api/renewals/${renewal.id}/archive`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: renewal.reason }),
-    });
-    const data = await res.json();
-    if (data.success) {
-      alert("✅ Renewal discontinued successfully");
-      fetchRenewals();
-    } else {
-      alert(data.message || "Failed to discontinue renewal");
-    }
-  } catch (err) {
-    console.error(err);
-    alert("Failed to discontinue renewal");
-  }
-};
-
   useEffect(() => { fetchRenewals(); }, [fetchRenewals]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { reset(); }, [archive]);
 
+  // Status, score and next date worked out once per load.
+  const enrich = useCallback((r) => {
+    const ev = latestEventMap[r.id] ?? null;
+    return { ...r, _id: r.id, _event: ev, _status: computeStatus(r, ev), _score: computeItemScore(r, ev), _next: ymd(nextDate(r, ev)) };
+  }, [latestEventMap]);
+  const active = useMemo(() => renewals.map(enrich), [renewals, enrich]);
+  const archivedRows = useMemo(() => archived.map(enrich), [archived, enrich]);
+  const base = archive ? archivedRows : active;
+
+  const kpis = archive ? ARCHIVE_KPIS : ACTIVE_KPIS;
+  const filterGroups = useMemo(() => filterGroupsFor(archive, base), [archive, base]);
+  const groupBys = archive ? ARCHIVE_GROUP_BYS : ACTIVE_GROUP_BYS;
+  const columns = archive ? ARCHIVE_COLUMNS : ACTIVE_COLUMNS;
+  const rows = useMemo(
+    () => sortRows(filterRows(base, view, { kpis, filterGroups, searchMatch }), sort, columns, archive ? byClosed : byUrgency),
+    [base, view, sort, kpis, filterGroups, columns, archive]
+  );
+  const counts = useMemo(() => Object.fromEntries(kpis.map((k) => [k.key, base.filter(k.test).length])), [kpis, base]);
+
+  const frame = (children) => (
+    <div className="bo bo-page">
+      <TopBar
+        menus={[
+          { label: "Active Items", to: "/", active: !archive },
+          { label: "Archive", to: "/?tab=archived", active: archive },
+        ]}
+      />
+      {children}
+    </div>
+  );
+
+  // ── New item ───────────────────────────────────────────────────────────
+  if (isNew) {
+    return frame(
+      <>
+        <RecordPanel listName={listName} onBack={() => go()} recordName="New" />
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <h2 className="bo-rec-name" style={{ marginBottom: 20 }}>New Renewal Item</h2>
+            <NewForm
+              onSave={(saved) => { fetchRenewals().then(() => setParams(saved?.item_id ? { item: saved.item_id } : {})); }}
+              onCancel={() => go()}
+            />
+          </article>
+        </div>
+      </>
+    );
+  }
+
+  // ── Record page ────────────────────────────────────────────────────────
+  if (itemId) {
+    const inActive = active.find((r) => r.id === itemId);
+    const item = inActive || archivedRows.find((r) => r.id === itemId) || null;
+    const index = rows.findIndex((r) => r.id === itemId);
+    const toItem = (extra = {}) => go({ item: itemId, ...extra });
+    return frame(
+      <ItemRecord
+        key={itemId}
+        item={item}
+        isArchived={!!item && !inActive}
+        mode={mode}
+        loading={loading}
+        listName={listName}
+        position={index >= 0 ? { index, total: rows.length } : null}
+        onPrev={() => index > 0 && go({ item: rows[index - 1].id })}
+        onNext={() => index >= 0 && index < rows.length - 1 && go({ item: rows[index + 1].id })}
+        onBack={() => go()}
+        onView={() => toItem()}
+        onEdit={() => toItem({ edit: "1" })}
+        onUpdate={() => toItem({ update: "1" })}
+        onChanged={fetchRenewals}
+      />
+    );
+  }
+
+  // ── List page ──────────────────────────────────────────────────────────
+  const grouping = groupBys.find((g) => g.key === view.groupBy);
+
+  const exportSelected = () => {
+    const chosen = rows.filter((r) => selected.has(r._id));
+    downloadCsv(
+      `${archive ? "renewal-archive" : "renewal-items"}-${todayYmd()}.csv`,
+      ["Item ID", "Item", "Category", "Subcategory", "Vendor", "Renewer", "Renewer Email", "User", "Service Start", "End Date",
+        "Next Renewal", "Frequency", "Status", "Score", "Cost", archive ? "Closed On" : "Recorded On"],
+      chosen.map((r) => [r.id, r.itemName, r.category, r.subcategory, r.vendor, r.renewerName, r.renewerEmail, r.empName,
+        fmtDate(r.startDate), fmtDate(r.endDate), archive ? "" : fmtDate(r._next), r.frequency, archive ? "Archived" : STATUS_WORD[r._status],
+        archive ? "" : r._score, r.cost || "", fmtDate(archive ? r.closedAt : r.createdAt)])
+    );
+  };
+
+
+  return frame(
+    <>
+      <ListPanel
+        title={listName}
+        kpis={kpis}
+        counts={counts}
+        list={list}
+        filterGroups={filterGroups}
+        groupBys={groupBys}
+        searchFields={SEARCH_FIELDS}
+        searchPlaceholder="Search item, vendor, category, renewer…"
+        favoritesKey={`bo.favorites.renewals.${archive ? "archive" : "active"}.${user?.email || ""}`}
+        primary={
+          <button className="bo-primary" type="button" onClick={() => setParams({ new: "1" })}>
+            <Icon name="plus" size={14} strokeWidth={3} />New Renewal Item
+          </button>
+        }
+        actions={[{ label: "Export", onClick: exportSelected }]}
+        total={rows.length}
+        grouping={grouping}
+      />
+      <ListTable
+        list={list}
+        rows={rows}
+        columns={columns}
+        grouping={grouping}
+        onOpen={(r) => go({ item: r.id })}
+        rowLabel={(r) => r.id}
+        loading={loading}
+        loadingText="Loading renewal items…"
+        error={loadError}
+        emptyText={base.length ? "No items match this search." : archive ? "Nothing archived yet." : "No renewal items yet."}
+      />
+    </>
+  );
+}
+
+// ── Record page (FormPageTemplate) ────────────────────────────────────────
+function ItemRecord({ item: r, isArchived, mode, loading, listName, position, onPrev, onNext, onBack, onView, onEdit, onUpdate, onChanged }) {
+  const [tab, setTab] = useState("details");
+  const [events, setEvents] = useState(null);
+  const [discontinuing, setDiscontinuing] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const id = r?.id;
   useEffect(() => {
-  const params = new URLSearchParams(window.location.search);
-  const itemId = params.get("update");
+    if (!id) return undefined;
+    let cancelled = false;
+    fetch(`${API}/api/renewal-events?item_id=${encodeURIComponent(id)}`)
+      .then((res) => res.json())
+      .then((d) => { if (!cancelled) setEvents(d.success ? d.data : []); })
+      .catch(() => { if (!cancelled) setEvents([]); });
+    return () => { cancelled = true; };
+  }, [id, mode]);
 
-  if(itemId && renewals.length){
-    const item = renewals.find(r => r.id === itemId);
+  const recordName = r ? (mode === "edit" ? `${r.id} · Edit` : mode === "update" ? `${r.id} · Record Renewal` : r.id) : "Item";
+  const panel = (actions) => (
+    <RecordPanel position={mode === "view" ? position : undefined} onPrev={onPrev} onNext={onNext} listName={listName} onBack={onBack} recordName={recordName}>
+      {actions}
+    </RecordPanel>
+  );
 
-    if(item){
-      setUpdateItem(item);
-      window.history.replaceState({}, "", window.location.pathname);
-    }
-  }
-
-}, [renewals]);
-
-  const handleCreateSaved = () => {
-    setCreateMode(false);
-    fetchRenewals();
-  };
-
-  const statusCounts = renewals.reduce((acc, r) => {
-    const s = computeStatus(r, latestEventMap[r.id] ?? null);
-    acc[s] = (acc[s] || 0) + 1;
-    return acc;
-  }, {});
-
-  const baseList = tab === "archived" ? archived : renewals;
-
-  // Archive tab summary: total archived + the most common categories (each
-  // card filters by that category).
-  const archiveCatCounts = archived.reduce((acc, r) => {
-    if (r.category) acc[r.category] = (acc[r.category] || 0) + 1;
-    return acc;
-  }, {});
-  const topArchiveCats = Object.entries(archiveCatCounts)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 3);
-
-  const statCards = tab === "active"
-    ? [
-        { key: "all",         label: "Total",       value: renewals.length,               accent: LIME },
-        { key: "not_yet_due", label: "Not Yet Due", value: statusCounts.not_yet_due || 0, accent: "#D1D5DB" },
-        { key: "due",         label: "Due",         value: statusCounts.due         || 0, accent: "#9CA3AF" },
-        { key: "overdue",     label: "Overdue",     value: statusCounts.overdue     || 0, accent: "#EF4444" },
-      ]
-    : [
-        { key: "all", label: "Total Archived", value: archived.length, accent: "#6B7280" },
-        ...topArchiveCats.map(([cat, n]) => ({ key: cat, label: cat, value: n, accent: LIME, sub: "archived" })),
-      ];
-
-  const categoryOptions = uniqueValues(baseList, "category");
-  const renewerOptions  = uniqueValues(baseList, "renewerName");
-  const anyFilterSet =
-    !!search || statusF !== "all" || catF !== "all" || employeeF !== "all" || !!dateFrom || !!dateTo;
-  const resetFilters = () => {
-    setSearch(""); setStatusF("all"); setCatF("all"); setEmployeeF("all"); setDateFrom(""); setDateTo("");
-  };
-
-  const visible = baseList.filter((r) => {
-    const status = computeStatus(r, latestEventMap[r.id] ?? null);
+  if (!r) {
     return (
-      matchesSearch(search, r.id, r.itemName, r.vendor, r.category, r.responsible, r.empName, r.renewerName) &&
-      (tab !== "active" || statusF === "all" || status === statusF) &&
-      (catF === "all" || r.category === catF) &&
-      (employeeF === "all" || r.renewerName === employeeF) &&
-      inDateRange(tab === "archived" ? r.closedAt : r.endDate, dateFrom, dateTo)
-    );
-  });
-
-  // Active list: Overdue first, then Due, then Not Yet Due. Within each
-  // group, earliest deadline first — i.e. longest-overdue / soonest-due on
-  // top. Uses the same deadline computeStatus() uses (the latest renewal
-  // event's new expiry if renewed, else the item's end date); items with
-  // no date go last in their group.
-  if (tab === "active") {
-    const STATUS_ORDER = { overdue: 0, due: 1, not_yet_due: 2 };
-    const deadline = (r) => {
-      const ev = latestEventMap[r.id];
-      const d = ev && ev.renewal_required === "Yes" ? ev.new_expiry_date : r.endDate;
-      const t = d ? new Date(d).getTime() : NaN;
-      return Number.isNaN(t) ? Infinity : t;
-    };
-    visible.sort((a, b) => {
-      const sa = STATUS_ORDER[computeStatus(a, latestEventMap[a.id] ?? null)] ?? 3;
-      const sb = STATUS_ORDER[computeStatus(b, latestEventMap[b.id] ?? null)] ?? 3;
-      if (sa !== sb) return sa - sb;
-      const da = deadline(a), db = deadline(b);
-      return da === db ? 0 : da < db ? -1 : 1;
-    });
-  }
-
-  if (loading) {
-    return (
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "60vh", flexDirection: "column", gap: 16 }}>
-        <div style={{ width: 36, height: 36, border: "3px solid #E5E7EB", borderTop: `3px solid ${LIME}`, borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
-        <span style={{ color: "#9CA3AF", fontSize: 14 }}>Loading renewals...</span>
-       
-        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-      </div>
+      <>
+        {panel()}
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <p style={{ margin: 0, color: "var(--ink-muted)" }}>{loading ? "Loading item…" : "This item doesn't exist or was removed."}</p>
+          </article>
+        </div>
+      </>
     );
   }
+
+  if (mode === "edit" && !isArchived) {
+    return (
+      <>
+        {panel()}
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <h2 className="bo-rec-name" style={{ marginBottom: 20 }}>{r.itemName}</h2>
+            <EditForm renewal={r} onClose={onView} onSaved={() => { onChanged(); onView(); }} />
+          </article>
+        </div>
+      </>
+    );
+  }
+
+  if (mode === "update" && !isArchived) {
+    return (
+      <>
+        {panel()}
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <h2 className="bo-rec-name" style={{ marginBottom: 4 }}>{r.itemName}</h2>
+            <div className="bo-rec-sub" style={{ marginBottom: 20 }}>Record a renewal, or discontinue the item.</div>
+            <UpdateForm embedded preSelectedItem={r} onSave={() => { onChanged(); onView(); }} onCancel={onView} />
+          </article>
+        </div>
+      </>
+    );
+  }
+
+  const ev = r._event;
+  const empty = <span className="bo-empty">Not provided</span>;
+  const val = (v) => (v === "" || v == null ? empty : v);
+  const link = (href) => (href ? <a href={href} target="_blank" rel="noopener noreferrer">{href}</a> : empty);
+  const history = events || [];
+  const stages = isArchived ? ["Active", "Archived"] : ["Not Yet Due", "Due", "Overdue"];
+  const current = isArchived ? "Archived" : STATUS_WORD[r._status];
 
   return (
-    <div style={{ paddingTop: 56 }}>
-      <Navbar
-        title="Renewals Dashboard"
-        subtitle="Track and manage all renewals & warranties"
-        actions={
-          tab === "active" ? (
-            <div style={{ display: "flex", gap: 10 }}>
-              {/* <NavbarButton onClick={onNavigateUpdateForm} label="✏️ Update Renewal" variant="secondary" /> */}
-              <NavbarButton onClick={() => setCreateMode(true)} icon="+" label="Create a Renewal" />
-            </div>
-          ) : (
-            <NavbarButton onClick={() => setCreateMode(true)} icon="+" label="Create a Renewal" />
-          )
-        }
-      />
-
-      <div className="rw-page">
-
-      {/* ── Tabs ── */}
-      <div style={{ display: "flex", marginBottom: 16, borderBottom: "2px solid #F3F4F6", overflowX: "auto" }}>
-        {[
-          { key: "active",   label: `📋 Active Renewals (${renewals.length})` },
-          { key: "archived", label: `📦 Archive (${archived.length})`          },
-        ].map(t => (
-          <button key={t.key}
-            onClick={() => { setTab(t.key); resetFilters(); }}
-            style={{ padding: "12px 20px", border: "none", background: "transparent", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", color: tab === t.key ? "#111" : "#9CA3AF", borderBottom: tab === t.key ? `3px solid ${LIME}` : "3px solid transparent", marginBottom: "-2px", whiteSpace: "nowrap" }}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* ── Summary cards (quick filters) ── */}
-      {tab === "active" ? (
-        <StatCards cards={statCards} active={statusF} onSelect={setStatusF} />
-      ) : (
-        <StatCards cards={statCards} active={catF} onSelect={setCatF} />
+    <>
+      {panel(
+        <>
+          <div>
+            {!isArchived && <button className="bo-primary" type="button" onClick={onUpdate}>Record Renewal</button>}
+          </div>
+          <div className="bo-segs">
+            <button className="bo-seg" type="button" style={{ height: 28 }} onClick={() => window.print()}>Print</button>
+            {!isArchived && (
+              <ActionMenu seg items={[
+                { label: "Edit", onClick: onEdit },
+                { label: "Discontinue", onClick: () => { setDiscontinuing(true); setTab("details"); }, danger: true },
+              ]} />
+            )}
+          </div>
+          <span />
+        </>
       )}
 
-      {/* ── Filters ── */}
-      <FilterBar onClear={resetFilters} showClear={anyFilterSet}>
-        <SearchInput value={search} onChange={setSearch} placeholder="Search by ID, name, vendor, category, person…" />
-        {tab === "active" && (
-          <FilterSelect
-            value={statusF}
-            onChange={setStatusF}
-            allLabel="All Status"
-            options={[
-              { value: "not_yet_due", label: "Not Yet Due" },
-              { value: "due",         label: "Due" },
-              { value: "overdue",     label: "Overdue" },
-            ]}
-          />
-        )}
-        <FilterSelect value={catF}      onChange={setCatF}      allLabel="All Categories" options={categoryOptions} />
-        <FilterSelect value={employeeF} onChange={setEmployeeF} allLabel="All Renewers"   options={renewerOptions} />
-        <DateRangeFilter
-          label={tab === "archived" ? "Closed On" : "Next Renewal"}
-          from={dateFrom}
-          to={dateTo}
-          onChange={(f, t) => { setDateFrom(f); setDateTo(t); }}
-        />
-      </FilterBar>
+      <div className="bo-sheet-ground">
+        <article className="bo-sheet">
+          <div className="bo-stagebar">
+            <div className="bo-stages">
+              {stages.map((s) => <span key={s} className="bo-stage" aria-current={current === s ? "step" : undefined}>{s}</span>)}
+            </div>
+            <span>{isArchived ? <Pill>Archived</Pill> : <StatusPill status={r._status} />}</span>
+          </div>
 
-      <ResultCount shown={visible.length} total={baseList.length} noun="items" />
+          <div className="bo-rec-head">
+            <div style={{ minWidth: 0, flex: "1 1 360px" }}>
+              <h2 className="bo-rec-name">{r.itemName}</h2>
+              <div className="bo-rec-sub">{[r.id, r.category, r.subcategory].filter(Boolean).join(" · ")}</div>
+              <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                {r.frequency && <Pill tone="teal">{r.frequency}</Pill>}
+                {r.vendor && <Pill>{r.vendor}</Pill>}
+              </span>
+            </div>
+            <div className="bo-stats">
+              <div className="bo-stat"><span><b>{isArchived ? fmtDate(r.closedAt) || "—" : fmtDate(r._next) || "—"}</b>{isArchived ? "Closed On" : dueIn(r._next) || "Next Renewal"}</span></div>
+              <div className="bo-stat"><span><b>{r.cost ? money(r.cost) : "—"}</b>Cost</span></div>
+              <div className="bo-stat"><span><b>{r.renewerName || "—"}</b>Renewer</span></div>
+              <div className="bo-stat"><span><b className={r._score < 0 ? "bo-neg" : undefined}>{isArchived ? "—" : minus(r._score)}</b>Score</span></div>
+            </div>
+          </div>
 
-      {/* ── Table ── */}
-      <div style={{ background: "#fff", borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.06)", overflow: "hidden" }}>
-        <div className="rw-table-wrap">
-          {/* Item ID and Recorded On hide on laptops, Category and Service
-              Start on tablets; on phones each row becomes a card. */}
-          <table className="rw-stack-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ background: "#F9FAFB" }}>
-                  <TH className="rw-col-lg">Item ID</TH>
-                  <TH>Item</TH>
-                  <TH className="rw-col-md">Category</TH>
+          <div className="bo-tabs" role="tablist">
+            {[["details", "Details"], ["people", "People"], ["history", `Renewal History (${events ? history.length : "…"})`]].map(([k, label]) => (
+              <button key={k} className="bo-tab" role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
+            ))}
+          </div>
 
-                  {tab === "active" ? (
-                    <>
-                      <TH>Renewer</TH>
-                      <TH className="rw-col-md">Service Start</TH>
-                      <TH>Next Renewal Date</TH>
-                      <TH>Status</TH>
-                      <TH>Score</TH>
-                      <TH>Action</TH>
-                      <TH className="rw-col-lg">Recorded On</TH>
-                    </>
-                  ) : (
-                    <>
-                      <TH>Responsible</TH>
-                      <TH>Closed On</TH>
-                    </>
-                  )}
-                </tr>
-            </thead>
-            <tbody>
-              {visible.map(r => {
-                const status = computeStatus(r, latestEventMap[r.id] ?? null);
-                const rowColors = {
-                    done: "#ECFDF5",
-                    done_delayed: "#FEFCE8",
-                    due: "#F3F4F6",
-                    overdue: "#FEF2F2",
-                    not_yet_due: "#FFFFFF"
-                  };
-                return (
-                      <tr
-                        key={r.id}
-                        onClick={() => setHistoryMode(r)}
-                        style={{
-                          background: rowColors[status] || "#FFFFFF",
-                          borderBottom: "1px solid #E5E7EB",
-                          cursor: "pointer",
-                          transition: "all 0.15s ease"
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.filter = "brightness(0.98)";
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.filter = "none";
-                        }}
-                      >
-                    <td className="rw-col-lg" data-label="Item ID" style={{ padding: "13px 16px", fontSize: 12, color: "#9CA3AF", fontFamily: "monospace" }}>{r.id}</td>
-                    <td data-label="Item" style={{ padding: "13px 16px" }}>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 12, color: "#111" }}>{r.itemName}</div>
-                        <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>{r.subcategory}</div>
-                      </div>
-                    </td>
-                    <td className="rw-col-md" data-label="Category" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.category}</td>
+          {notice && <div className="bo-callout success"><b>Saved</b><div>{notice}</div></div>}
 
-                    {tab === "active" ? (
+          {tab === "details" && (
+            <div role="tabpanel">
+              {discontinuing && !isArchived && (
+                <DiscontinueForm
+                  item={r}
+                  onCancel={() => setDiscontinuing(false)}
+                  onDone={() => { setDiscontinuing(false); setNotice(`${r.itemName} moved to the Archive.`); onChanged(); }}
+                />
+              )}
+              {r.description && (
+                <div style={{ paddingTop: 24 }}>
+                  <h3 className="bo-sec">Description & Remarks</h3>
+                  <div className="bo-text">{r.description}</div>
+                </div>
+              )}
+              <div className="bo-cols">
+                <section>
+                  <h3 className="bo-sec">Item</h3>
+                  <dl className="bo-fields">
+                    <dt>Item ID</dt><dd>{r.id}</dd>
+                    <dt>Category</dt><dd>{val(r.category)}</dd>
+                    <dt>Subcategory</dt><dd>{val(r.subcategory)}</dd>
+                    <dt>Vendor</dt><dd>{val(r.vendor)}</dd>
+                    <dt>Authority</dt><dd>{val(r.authority)}</dd>
+                    <dt>Cost</dt><dd>{r.cost ? money(r.cost) : empty}</dd>
+                    <dt>Service Link</dt><dd>{link(r.serviceLink)}</dd>
+                    <dt>Attachment 1</dt><dd>{link(r.attachment1Link)}</dd>
+                    <dt>Attachment 2</dt><dd>{link(r.attachment2Link)}</dd>
+                    <dt>Username</dt><dd>{val(r.credentialUsername)}</dd>
+                    <dt>Password</dt><dd>{r.credentialPassword ? "••••••••" : empty}</dd>
+                  </dl>
+                </section>
+                <section>
+                  <h3 className="bo-sec">Schedule</h3>
+                  <dl className="bo-fields">
+                    <dt>Service Start</dt><dd>{r.startDate ? fmtDate(r.startDate) : empty}</dd>
+                    <dt>End Date</dt><dd>{r.endDate ? fmtDate(r.endDate) : empty}</dd>
+                    {ev?.new_expiry_date && <><dt>Renewed Until</dt><dd>{fmtDate(ev.new_expiry_date)}</dd></>}
+                    <dt>Frequency</dt><dd>{val(r.frequency)}{durationLabel(r) && ` · ${durationLabel(r)}`}</dd>
+                    <dt>1st Reminder</dt><dd>{r.reminder1Days} days before{reminderOn(r, r.reminder1Days, ev) && ` · ${reminderOn(r, r.reminder1Days, ev)}`}</dd>
+                    <dt>2nd Reminder</dt><dd>{r.reminder2Days} days before{reminderOn(r, r.reminder2Days, ev) && ` · ${reminderOn(r, r.reminder2Days, ev)}`}</dd>
+                    <dt>Final Reminder</dt><dd>{r.reminderFinalDays} day{r.reminderFinalDays === 1 ? "" : "s"} before{reminderOn(r, r.reminderFinalDays, ev) && ` · ${reminderOn(r, r.reminderFinalDays, ev)}`}</dd>
+                    <dt>Recorded On</dt><dd>{r.createdAt ? fmtDateTime(r.createdAt) : empty}</dd>
+                    {isArchived && <><dt>Closed On</dt><dd>{r.closedAt ? fmtDateTime(r.closedAt) : empty}</dd></>}
+                  </dl>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {tab === "people" && (
+            <div role="tabpanel">
+              <div className="bo-cols">
+                <section>
+                  <h3 className="bo-sec">Renewer</h3>
+                  <dl className="bo-fields">
+                    <dt>Name</dt><dd>{val(r.renewerName)}</dd>
+                    <dt>Department</dt><dd>{val(r.renewerDepartment)}</dd>
+                    <dt>Email</dt><dd>{val(r.renewerEmail)}</dd>
+                    <dt>CC</dt>
+                    <dd>{r.ccRecipients?.length ? <span className="bo-tag-list">{r.ccRecipients.map((c) => <span key={c.id || c.name} className="bo-tag">{c.name}</span>)}</span> : empty}</dd>
+                  </dl>
+                </section>
+                <section>
+                  <h3 className="bo-sec">User</h3>
+                  <dl className="bo-fields">
+                    <dt>Employee</dt><dd>{val(r.empName)}</dd>
+                    <dt>Employee ID</dt><dd>{val(r.empId)}</dd>
+                    <dt>Department</dt><dd>{val(r.department)}</dd>
+                    <dt>Designation</dt><dd>{val(r.designation)}</dd>
+                    <dt>Email</dt><dd>{val(r.email)}</dd>
+                    <dt>Reporting Manager</dt><dd>{val(r.reportingManager)}</dd>
+                    {r.category === "Warranty" && (
                       <>
-                        <td data-label="Renewer" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>
-                            <div style={{ fontWeight: 600 }}>{r.responsible}</div>
-
-                          </td>
-
-                          {/* Service Start */}
-                          <td className="rw-col-md" data-label="Service Start" style={{ padding: "13px 16px" }}>
-                            <div style={{ fontSize: 13, color: "#374151" }}>
-                              {fmtDate(r.startDate)}
-                            </div>
-                          </td>
-
-                          {/* Next Renewal Date */}
-                          <td data-label="Next Renewal" style={{ padding: "13px 16px" }}>
-                            <div
-                              style={{
-                                fontSize: 13,
-                                color: "#059669",
-                                fontWeight: 700
-                              }}
-                            >
-                              {fmtDate(r.endDate)}
-                            </div>
-                            <DaysChip endDate={r.endDate} />
-                          </td>
-
-                          <td data-label="Status" style={{ padding: "13px 16px" }}>
-                            <div
-                              style={{
-                                display: "inline-flex",
-                                padding: "4px",
-                                borderRadius: "8px",
-                                background:
-                                  status === "done"
-                                    ? "#D1FAE5"
-                                    : status === "done_delayed"
-                                    ? "#FEF3C7"
-                                    : status === "due"
-                                    ? "#E0E7FF"
-                                    : status === "overdue"
-                                    ? "#FECACA"
-                                    : "#F3F4F6",
-                              }}
-                            >
-                              <StatusBadge status={status} />
-                            </div>
-
-                            
-                            
-                          </td>
-
-                          <td data-label="Score" style={{ padding: "13px 16px" }}>
-                            <ScoreBadge score={computeItemScore(r, latestEventMap[r.id] ?? null)} />
-                          </td>
-                        <td style={{ padding: "10px 12px" }}>
-                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setHistoryMode(r);
-                                }}
-                                style={{
-                                  ...actionBtn,
-                                  background: "#EFF6FF",
-                                  color: "#1D4ED8",
-                                }}
-                              >
-                                👁 View
-                              </button>
-
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditMode(r);
-                                }}
-                                style={{
-                                  ...actionBtn,
-                                  background: "#FEF3C7",
-                                  color: "#92400E",
-                                }}
-                              >
-                                ✏️ Edit
-                              </button>
-
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setUpdateItem(r); }}
-                                style={{
-                                  ...actionBtn,
-                                  background: "#DCFCE7",
-                                  color: "#166534",
-                                }}
-                              >
-                                🔄 Update
-                              </button>
-
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDiscontinueItem(r);
-                                }}
-                                style={{
-                                  ...actionBtn,
-                                  background: "#FEE2E2",
-                                  color: "#991B1B",
-                                }}
-                              >
-                                ⛔ Discontinue
-                              </button>
-
-                            </div>
-                          </td>
-                        <td className="rw-col-lg" data-label="Recorded On" style={{ padding: "13px 16px", fontSize: 12, color: "#374151" }}>
-                        <div>{r.createdAt ? new Date(r.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"}</div>
-                        <div style={{ fontSize: 11, color: "#9CA3AF", marginTop: 1 }}>
-                          {r.createdAt ? new Date(r.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : ""}
-                        </div>
-                      </td>
-                      </>
-                    ) : (
-                      <>
-                        <td data-label="Responsible" style={{ padding: "13px 16px", fontSize: 13, color: "#374151" }}>{r.responsible}</td>
-                        <td data-label="Closed On" style={{ padding: "13px 16px" }}>
-                          <span style={{ background: "#F3F4F6", color: "#6B7280", padding: "3px 10px", borderRadius: 20, fontSize: 12, fontWeight: 600 }}>
-                            
-                            📦 {fmtDate(r.closedAt)}
-                          </span>
-                        </td>
+                        <dt>Assigned User</dt><dd>{val(r.userPerson)}</dd>
+                        <dt>User Department</dt><dd>{val(r.userDepartment)}</dd>
                       </>
                     )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {visible.length === 0 && (
-          <div style={{ padding: "48px 0", textAlign: "center", color: "#9CA3AF", fontSize: 14 }}>
-            {anyFilterSet ? "No renewals match these filters" : "No renewals found"}
-          </div>
-        )}
-      </div>
-
-      </div>
-
-      {historyMode && (
-        <HistoryModal
-          renewal={historyMode}
-          onClose={() => setHistoryMode(null)}
-          onEdit={() => { setEditMode(historyMode); setHistoryMode(null); }}
-        />
-      )}
-
-      {updateItem && (
-        <UpdateForm
-          preSelectedItem={updateItem}
-          onSave={() => { setUpdateItem(null); fetchRenewals(); }}
-          onCancel={() => setUpdateItem(null)}
-        />
-      )}
-
-      {editMode && (
-        <EditModal
-          renewal={editMode}
-          categories={categories}
-          onClose={() => setEditMode(null)}
-          onSaved={() => { fetchRenewals(); setEditMode(null); }}
-        />
-      )}
-
-      {createMode && (
-        <div onClick={() => setCreateMode(false)} className="rw-modal-backdrop" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", zIndex: 2147483647, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px 16px" }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: "#F3F4F6", borderRadius: 16, width: "100%", maxWidth: 940, maxHeight: "90vh", overflowY: "auto", boxShadow: "0 24px 64px rgba(0,0,0,0.25)" }}>
-            <div style={{ background: LIME, borderRadius: "16px 16px 0 0", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: "#fff" }}>Create a Renewal</div>
-                <div style={{ fontSize: 12, color: "#bfdbfe", marginTop: 2 }}>Add a new renewal or warranty record</div>
+                  </dl>
+                </section>
               </div>
-              <button onClick={() => setCreateMode(false)} style={{ background: "rgba(255,255,255,0.2)", border: "none", borderRadius: 8, width: 32, height: 32, cursor: "pointer", fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}>✕</button>
             </div>
-            <div style={{ padding: 24 }}>
-              <NewForm
-                embedded
-                onSave={handleCreateSaved}
-                onCancel={() => setCreateMode(false)}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+          )}
 
-      {discontinueItem && (
-  <div className="rw-modal-backdrop" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "24px 16px" }}>
-    <div style={{ background: "#fff", borderRadius: 12, width: "100%", maxWidth: 440, boxSizing: "border-box", padding: 24, boxShadow: "0 20px 50px rgba(0,0,0,0.2)" }}>
-      <h3 style={{ margin: 0, marginBottom: 8, fontSize: 16, color: "#111" }}>⛔ Discontinue Renewal</h3>
-      <p style={{ color: "#4B5563", lineHeight: 1.6, marginBottom: 4, fontSize: 14 }}>
-        You are about to discontinue <strong>{discontinueItem.itemName}</strong>.
-      </p>
-      <p style={{ color: "#9CA3AF", fontSize: 13, marginBottom: 16 }}>This item will be moved to the Archive section.</p>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 20 }}>
-        <label style={{ fontSize: 12, fontWeight: 600, color: "#374151" }}>
-          Reason for discontinuing <span style={{ color: "#EF4444" }}>*</span>
-        </label>
-        <textarea
-          value={discontinueItem.reason || ""}
-          onChange={e => setDiscontinueItem(d => ({ ...d, reason: e.target.value }))}
-          placeholder="e.g. Service no longer needed, replaced by another tool…"
-          rows={3}
-          style={{ border: "1.5px solid #E5E7EB", borderRadius: 8, padding: "9px 13px", fontSize: 14, color: "#111", outline: "none", width: "100%", boxSizing: "border-box", fontFamily: "inherit", resize: "vertical" }}
-        />
-        {discontinueItem.reasonError && (
-          <span style={{ fontSize: 11, color: "#EF4444" }}>{discontinueItem.reasonError}</span>
-        )}
+          {tab === "history" && <HistoryTable events={events} />}
+        </article>
       </div>
+    </>
+  );
+}
 
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-        <button onClick={() => setDiscontinueItem(null)} style={cancelStyle}>Cancel</button>
-        <button
-          onClick={async () => {
-            if (!discontinueItem.reason?.trim()) {
-              setDiscontinueItem(d => ({ ...d, reasonError: "Please provide a reason" }));
-              return;
-            }
-            await handleDiscontinue(discontinueItem);
-            setDiscontinueItem(null);
-          }}
-          style={{ ...saveStyle, background: "#DC2626" }}
-        >
-          Yes, Discontinue
-        </button>
-      </div>
-    </div>
-  </div>
-)}
+// Renewal events for one item, newest first.
+function HistoryTable({ events }) {
+  if (!events) return <div className="bo-help" style={{ paddingTop: 16 }}>Loading renewal history…</div>;
+  if (!events.length) return <div className="bo-help" style={{ paddingTop: 16, fontSize: 14 }}>No renewals recorded yet.</div>;
+  return (
+    <div className="bo-table-wrap" style={{ marginTop: 20, border: "1px solid var(--divider)", borderRadius: 6 }}>
+      <table className="bo-table">
+        <thead>
+          <tr>
+            {[["Event"], ["Decision"], ["Timeliness"], ["Previous Expiry", 1], ["Renewed On", 1], ["New Expiry", 1], ["Amount", 1], ["Payment Mode"], ["Renewed By"], ["Recorded On", 1]].map(([h, num]) => (
+              <th key={h} className={`bo-th ${num ? "bo-num" : ""}`}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((e, i) => {
+            const renewed = e.renewal_required === "Yes";
+            const prev = e.prev_expiry_date ? toDay(new Date(e.prev_expiry_date)) : null;
+            const on = e.new_renewal_date ? toDay(new Date(e.new_renewal_date)) : null;
+            const late = renewed && prev && on && on > prev ? daysBetween(prev, on) : 0;
+            return (
+              <tr key={e._id} className="bo-row" style={{ cursor: "default" }}>
+                <td className="bo-td"><span className="bo-strong">{e.event_id}</span>{i === 0 && <span className="bo-sub">Latest</span>}</td>
+                <td className="bo-td"><Pill tone={renewed ? "success" : "danger"}>{renewed ? "Renewed" : e.renewal_required === "No" ? "Discontinued" : e.renewal_required || "Not Set"}</Pill></td>
+                <td className="bo-td">
+                  {renewed ? <><Pill tone="success">Done</Pill><span className="bo-note">{late ? `Late · ${minus(-late)}` : "In time"}</span></> : <span className="bo-dash">—</span>}
+                </td>
+                <td className="bo-td bo-num"><DateCell date={e.prev_expiry_date && fmtDate(e.prev_expiry_date)} /></td>
+                <td className="bo-td bo-num"><DateCell date={e.new_renewal_date && fmtDate(e.new_renewal_date)} /></td>
+                <td className="bo-td bo-num"><DateCell date={e.new_expiry_date && fmtDate(e.new_expiry_date)} /></td>
+                <td className="bo-td bo-num">{e.renewal_amount ? money(e.renewal_amount) : <span className="bo-dash">—</span>}</td>
+                <td className="bo-td">{e.payment_mode || <span className="bo-dash">—</span>}</td>
+                <td className="bo-td">{e.renewed_by || <span className="bo-dash">—</span>}</td>
+                <td className="bo-td bo-num"><DateCell date={e.createdAt && fmtDate(e.createdAt)} time={e.createdAt && fmtTime(e.createdAt)} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
 
+// Move an item to the Archive, with a reason.
+function DiscontinueForm({ item, onCancel, onDone }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
+  const submit = async () => {
+    if (!reason.trim()) return setError("Give a reason for discontinuing.");
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`${API}/api/renewals/${item.id}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      const data = await res.json();
+      if (data.success) onDone();
+      else setError(data.message || "Could not discontinue the item");
+    } catch {
+      setError("Could not discontinue the item. Check your connection.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
+  return (
+    <div className="bo-form" style={{ background: "var(--surface)", borderColor: "var(--danger-border)" }}>
+      <h3 className="bo-sec" style={{ margin: 0 }}>Discontinue {item.itemName}</h3>
+      <span className="bo-help" style={{ fontSize: 14 }}>The item moves to the Archive and its reminders stop.</span>
+      <div className="bo-field">
+        <label>Reason<span className="req">*</span></label>
+        <textarea className="bo-input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. Service no longer needed, replaced by another tool" />
+      </div>
+      {error && <div className="bo-err">{error}</div>}
+      <div className="bo-form-actions">
+        <button className="bo-secondary bo-danger-btn" type="button" disabled={busy} onClick={submit}>{busy ? "Discontinuing…" : "Discontinue"}</button>
+        <button className="bo-secondary" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
