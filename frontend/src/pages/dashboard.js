@@ -1340,14 +1340,15 @@ function HistoryTable({ events }) {
         </thead>
         <tbody>
           {events.map((e, i) => {
-            const renewed = e.renewal_required === "Yes";
+            // Stored as "Renew" / "Discontinue"; older records used "Yes" / "No".
+            const renewed = e.renewal_required === "Renew" || e.renewal_required === "Yes";
             const prev = e.prev_expiry_date ? toDay(new Date(e.prev_expiry_date)) : null;
             const on = e.new_renewal_date ? toDay(new Date(e.new_renewal_date)) : null;
             const late = renewed && prev && on && on > prev ? daysBetween(prev, on) : 0;
             return (
               <tr key={e._id} className="bo-row" style={{ cursor: "default" }}>
                 <td className="bo-td"><span className="bo-strong">{e.event_id}</span>{i === 0 && <span className="bo-sub">Latest</span>}</td>
-                <td className="bo-td"><Pill tone={renewed ? "success" : "danger"}>{renewed ? "Renewed" : e.renewal_required === "No" ? "Discontinued" : e.renewal_required || "Not Set"}</Pill></td>
+                <td className="bo-td"><Pill tone={renewed ? "success" : "danger"}>{renewed ? "Renewed" : ["No", "Discontinue"].includes(e.renewal_required) ? "Discontinued" : e.renewal_required || "Not Set"}</Pill></td>
                 <td className="bo-td">
                   {renewed ? <><Pill tone="success">Done</Pill><span className="bo-note">{late ? `Late · ${minus(-late)}` : "In time"}</span></> : <span className="bo-dash">—</span>}
                 </td>

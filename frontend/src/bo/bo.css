@@ -154,7 +154,11 @@
 .bo-kpi{display:inline-flex;align-items:center;gap:var(--space-6);height:var(--control-height);padding:0 var(--space-12);border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--surface);color:var(--ink-body);font:inherit;font-size:14px;font-weight:400;white-space:nowrap;cursor:pointer}
 .bo-kpi b{font-size:14px;font-weight:700;color:var(--ink-strong);font-variant-numeric:tabular-nums}
 .bo-kpi:hover{box-shadow:0 1px 4px rgba(0,0,0,.14)}
-.bo-kpi[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:1px}
+/* Selected = filled lime with a check, so it never looks like a focus ring. */
+.bo-kpi:focus{outline:none}
+.bo-kpi:focus-visible{outline:2px solid var(--lime-600);outline-offset:2px}
+.bo-kpi[aria-pressed="true"]{background:var(--lime-100);border-color:var(--lime-600) !important;box-shadow:inset 0 0 0 1px var(--lime-600)}
+.bo-kpi[aria-pressed="true"]::before{content:"";width:6px;height:10px;margin:-3px 2px 0 0;border:solid var(--olive-900);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .bo-kpi.success{border-color:var(--success-border)}.bo-kpi.success b{color:var(--success)}
 .bo-kpi.danger{border-color:var(--danger-border)}.bo-kpi.danger b{color:var(--danger)}
 .bo-kpi.warning{border-color:var(--warning-border)}.bo-kpi.warning b{color:var(--warning)}

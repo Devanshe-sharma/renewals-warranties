@@ -1,763 +1,433 @@
-import React, { useEffect, useState } from "react";
-import Navbar from "../components/navbar";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { UserContext } from "../context/UserContext";
+import TopBar from "../bo/TopBar";
+import Icon from "../bo/icons";
 import {
-  StatCards,
-  FilterBar,
-  SearchInput,
-  ResultCount,
-  matchesSearch,
-} from "../components/ListControls";
+  Pill, filterRows, includesText, sortRows, useListState, ListPanel, ListTable, ActionMenu, RecordPanel, downloadCsv,
+} from "../bo/ListKit";
+import "../bo/bo.css";
+
+// Categories, on the Brisk Olive norm:
+//   /categories              list page
+//   /categories?category=ID  record page: rename / delete, subcategories, items
+//   /categories?new=1        new category
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:3003";
 
+const subsOf = (c) => c.subcategories || [];
+
+const KPIS = [
+  { key: "all", label: "Total", test: () => true },
+  { key: "withSubs", label: "With Subcategories", tone: "success", test: (c) => subsOf(c).length > 0 },
+  { key: "noSubs", label: "No Subcategories", tone: "warning", test: (c) => subsOf(c).length === 0 },
+];
+const FILTER_GROUPS = [
+  {
+    key: "subs", label: "Subcategories", options: [
+      { key: "s:with", label: "With Subcategories", test: (c) => subsOf(c).length > 0 },
+      { key: "s:none", label: "No Subcategories", test: (c) => subsOf(c).length === 0 },
+    ],
+  },
+  {
+    key: "items", label: "Items", options: [
+      { key: "i:used", label: "Used by Items", test: (c) => c._items > 0 },
+      { key: "i:unused", label: "Not Used Yet", test: (c) => c._items === 0 },
+    ],
+  },
+];
+const GROUP_BYS = [
+  { key: "subs", label: "Has Subcategories", value: (c) => (subsOf(c).length ? "With Subcategories" : "No Subcategories") },
+  { key: "used", label: "Used by Items", value: (c) => (c._items ? "Used by Items" : "Not Used Yet") },
+];
+const SEARCH_FIELDS = [
+  { field: "all", label: "Category or Subcategory" },
+  { field: "category", label: "Category" },
+  { field: "subcategory", label: "Subcategory" },
+];
+const searchMatch = (c, field, q) => {
+  if (field === "category") return includesText(q, c.name);
+  if (field === "subcategory") return includesText(q, ...subsOf(c).map((s) => s.name));
+  return includesText(q, c.name, ...subsOf(c).map((s) => s.name));
+};
+
+const COLUMNS = [
+  { key: "name", label: "Category", sortValue: (c) => c.name.toLowerCase(), cell: (c) => <span className="bo-strong">{c.name}</span> },
+  {
+    key: "subs", label: "Subcategories", className: "bo-wrap", sortValue: (c) => subsOf(c).length,
+    cell: (c) => (subsOf(c).length
+      ? <span className="bo-tag-list">{subsOf(c).map((s) => <span key={s._id} className="bo-tag">{s.name}</span>)}</span>
+      : <span className="bo-dash">—</span>),
+  },
+  { key: "subCount", label: "Subcategory Count", num: true, className: "bo-num", sortValue: (c) => subsOf(c).length, cell: (c) => subsOf(c).length },
+  { key: "items", label: "Active Items", num: true, className: "bo-num", sortValue: (c) => c._items, cell: (c) => c._items },
+];
+
+async function api(path, method = "GET", body) {
+  try {
+    const res = await fetch(`${API}/api/categories${path}`, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok && data.success !== false, data };
+  } catch {
+    return { ok: false, data: { message: "Could not reach the server. Check your connection." } };
+  }
+}
+
 export default function CategoriesPage() {
+  const { user } = useContext(UserContext);
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const categoryId = params.get("category");
+  const isNew = params.get("new") === "1";
+
   const [categories, setCategories] = useState([]);
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const list = useListState();
+  const { view, sort, selected, setSelected } = list;
 
-  const [expandedId, setExpandedId] = useState(null);
-
-  const [newCategory, setNewCategory] = useState("");
-  const [newSubcategory, setNewSubcategory] = useState("");
-
-  const [editingCategoryId, setEditingCategoryId] = useState(null);
-  const [editingSubcategoryId, setEditingSubcategoryId] = useState(null);
-
-  const [editingValue, setEditingValue] = useState("");
-
-  // List filters
-  const [search, setSearch] = useState("");
-  const [subFilter, setSubFilter] = useState("all"); // all | with_subs | empty
-
-  // ─────────────────────────────────────────────
-  // Fetch Categories
-  // ─────────────────────────────────────────────
-  const fetchCategories = async () => {
-    try {
-      const res = await fetch(`${API}/api/categories`);
-      const data = await res.json();
-
-      if (data.success) {
-        setCategories(data.data);
-      }
-    } catch (err) {
-      console.error("Fetch categories error:", err);
-    }
-  };
-
-  useEffect(() => {
-    fetchCategories();
+  const fetchCategories = useCallback(async () => {
+    const [c, r] = await Promise.all([
+      api(""),
+      fetch(`${API}/api/renewals`).then((res) => res.json()).catch(() => ({})),
+    ]);
+    if (c.ok) { setCategories(c.data.data || []); setLoadError(""); }
+    else setLoadError(c.data.message || "Could not load categories");
+    if (r.success) setItems(r.data || []);
+    setLoading(false);
   }, []);
+  useEffect(() => { fetchCategories(); }, [fetchCategories]);
 
-  // ─────────────────────────────────────────────
-  // Add Category
-  // ─────────────────────────────────────────────
-  const handleAddCategory = async () => {
-    if (!newCategory.trim()) return;
+  const all = useMemo(
+    () => categories.map((c) => ({ ...c, _items: items.filter((i) => i.category === c.name).length })),
+    [categories, items]
+  );
+  const rows = useMemo(
+    () => sortRows(filterRows(all, view, { kpis: KPIS, filterGroups: FILTER_GROUPS, searchMatch }), sort, COLUMNS,
+      (a, b) => a.name.localeCompare(b.name)),
+    [all, view, sort]
+  );
+  const counts = useMemo(() => Object.fromEntries(KPIS.map((k) => [k.key, all.filter(k.test).length])), [all]);
 
-    try {
-      const res = await fetch(`${API}/api/categories`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          name: newCategory.trim(),
-        }),
-      });
+  const frame = (children) => (
+    <div className="bo bo-page">
+      <TopBar menus={[{ label: "Categories", to: "/categories", active: true }]} />
+      {children}
+    </div>
+  );
 
-      const data = await res.json();
-
-      if (data.success) {
-        setNewCategory("");
-        fetchCategories();
-      } else {
-        alert(data.message);
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // ─────────────────────────────────────────────
-  // Rename Category
-  // ─────────────────────────────────────────────
-  const handleRenameCategory = async (id) => {
-    if (!editingValue.trim()) return;
-
-    try {
-      const res = await fetch(`${API}/api/categories/${id}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          name: editingValue.trim(),
-        }),
-      });
-
-      const data = await res.json();
-
-      if (data.success) {
-        setEditingCategoryId(null);
-        setEditingValue("");
-        fetchCategories();
-      } else {
-        alert(data.message);
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // ─────────────────────────────────────────────
-  // Delete Category
-  // ─────────────────────────────────────────────
-  const handleDeleteCategory = async (id) => {
-    const confirmDelete = window.confirm(
-      "Delete this category?"
+  if (isNew) {
+    return frame(
+      <>
+        <RecordPanel listName="Categories" onBack={() => setParams({})} recordName="New" />
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <h2 className="bo-rec-name" style={{ marginBottom: 20 }}>New Category</h2>
+            <NewCategoryForm
+              onCancel={() => setParams({})}
+              onSaved={(c) => { fetchCategories().then(() => setParams(c?._id ? { category: c._id } : {})); }}
+            />
+          </article>
+        </div>
+      </>
     );
+  }
 
-    if (!confirmDelete) return;
-
-    try {
-      const res = await fetch(`${API}/api/categories/${id}`, {
-        method: "DELETE",
-      });
-
-      const data = await res.json();
-
-      if (data.success) {
-        fetchCategories();
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // ─────────────────────────────────────────────
-  // Add Subcategory
-  // ─────────────────────────────────────────────
-  const handleAddSubcategory = async (categoryId) => {
-    if (!newSubcategory.trim()) return;
-
-    try {
-      const res = await fetch(
-        `${API}/api/categories/${categoryId}/subcategories`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            name: newSubcategory.trim(),
-          }),
-        }
-      );
-
-      const data = await res.json();
-
-      if (data.success) {
-        setNewSubcategory("");
-        fetchCategories();
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // ─────────────────────────────────────────────
-  // Rename Subcategory
-  // ─────────────────────────────────────────────
-  const handleRenameSubcategory = async (
-    categoryId,
-    subcategoryId
-  ) => {
-    if (!editingValue.trim()) return;
-
-    try {
-      const res = await fetch(
-        `${API}/api/categories/${categoryId}/subcategories/${subcategoryId}`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            name: editingValue.trim(),
-          }),
-        }
-      );
-
-      const data = await res.json();
-
-      if (data.success) {
-        setEditingSubcategoryId(null);
-        setEditingValue("");
-        fetchCategories();
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // ─────────────────────────────────────────────
-  // Delete Subcategory
-  // ─────────────────────────────────────────────
-  const handleDeleteSubcategory = async (
-    categoryId,
-    subcategoryId
-  ) => {
-    const confirmDelete = window.confirm(
-      "Delete this subcategory?"
+  if (categoryId) {
+    const cat = all.find((c) => c._id === categoryId) || null;
+    const index = rows.findIndex((c) => c._id === categoryId);
+    return frame(
+      <CategoryRecord
+        key={categoryId}
+        cat={cat}
+        items={cat ? items.filter((i) => i.category === cat.name) : []}
+        loading={loading}
+        position={index >= 0 ? { index, total: rows.length } : null}
+        onPrev={() => index > 0 && setParams({ category: rows[index - 1]._id })}
+        onNext={() => index >= 0 && index < rows.length - 1 && setParams({ category: rows[index + 1]._id })}
+        onBack={() => setParams({})}
+        onChanged={fetchCategories}
+        onDeleted={() => { fetchCategories(); setParams({}); }}
+        onOpenItem={(id) => navigate(`/?item=${encodeURIComponent(id)}`)}
+      />
     );
+  }
 
-    if (!confirmDelete) return;
-
-    try {
-      const res = await fetch(
-        `${API}/api/categories/${categoryId}/subcategories/${subcategoryId}`,
-        {
-          method: "DELETE",
-        }
-      );
-
-      const data = await res.json();
-
-      if (data.success) {
-        fetchCategories();
-      }
-    } catch (err) {
-      console.error(err);
-    }
+  const grouping = GROUP_BYS.find((g) => g.key === view.groupBy);
+  const chosen = () => rows.filter((c) => selected.has(c._id));
+  const exportSelected = () =>
+    downloadCsv(
+      `categories-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Category", "Subcategories", "Active Items"],
+      chosen().map((c) => [c.name, subsOf(c).map((s) => s.name).join(", "), c._items])
+    );
+  const deleteSelected = async () => {
+    const list = chosen();
+    const used = list.filter((c) => c._items > 0);
+    const msg = `Delete ${list.length} categor${list.length === 1 ? "y" : "ies"}?` +
+      (used.length ? ` ${used.map((c) => c.name).join(", ")} ${used.length === 1 ? "is" : "are"} still used by items.` : "");
+    if (!window.confirm(msg)) return;
+    for (const c of list) await api(`/${c._id}`, "DELETE");
+    setSelected(new Set());
+    fetchCategories();
   };
 
-  // ─────────────────────────────────────────────
-  // Filters / summary
-  // ─────────────────────────────────────────────
-  const subsOf = (cat) => cat.subcategories || [];
-  const totalSubs = categories.reduce((n, c) => n + subsOf(c).length, 0);
-  const withSubsCount = categories.filter((c) => subsOf(c).length > 0).length;
+  return frame(
+    <>
+      <ListPanel
+        title="Categories"
+        kpis={KPIS}
+        counts={counts}
+        list={list}
+        filterGroups={FILTER_GROUPS}
+        groupBys={GROUP_BYS}
+        searchFields={SEARCH_FIELDS}
+        searchPlaceholder="Search categories or subcategories…"
+        favoritesKey={`bo.favorites.categories.${user?.email || ""}`}
+        primary={
+          <button className="bo-primary" type="button" onClick={() => setParams({ new: "1" })}>
+            <Icon name="plus" size={14} strokeWidth={3} />New Category
+          </button>
+        }
+        actions={[{ label: "Export", onClick: exportSelected }, { label: "Delete", onClick: deleteSelected, danger: true }]}
+        total={rows.length}
+        grouping={grouping}
+      />
+      <ListTable
+        list={list}
+        rows={rows}
+        columns={COLUMNS}
+        grouping={grouping}
+        onOpen={(c) => setParams({ category: c._id })}
+        rowLabel={(c) => c.name}
+        loading={loading}
+        loadingText="Loading categories…"
+        error={loadError}
+        emptyText={all.length ? "No categories match this search." : "No categories yet."}
+      />
+    </>
+  );
+}
 
-  // Subcategories of `cat` whose name matches the search (for the hint line)
-  const matchingSubs = (cat) =>
-    search.trim()
-      ? subsOf(cat).filter((s) => matchesSearch(search, s.name))
-      : [];
+function NewCategoryForm({ onCancel, onSaved }) {
+  const [name, setName] = useState("");
+  const [subs, setSubs] = useState([""]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  const visibleCategories = categories.filter((cat) => {
-    const n = subsOf(cat).length;
-    if (subFilter === "with_subs" && n === 0) return false;
-    if (subFilter === "empty" && n > 0) return false;
-    return (
-      matchesSearch(search, cat.name) ||
-      matchingSubs(cat).length > 0
-    );
-  });
-
-  const anyFilterSet = !!search.trim() || subFilter !== "all";
-  const clearFilters = () => {
-    setSearch("");
-    setSubFilter("all");
+  const save = async () => {
+    if (!name.trim()) return setError("Give the category a name.");
+    setBusy(true);
+    setError("");
+    const r = await api("", "POST", { name: name.trim() });
+    if (!r.ok) { setBusy(false); return setError(r.data.message || "Could not create the category"); }
+    const created = r.data.data;
+    for (const s of subs.map((x) => x.trim()).filter(Boolean)) {
+      if (created?._id) await api(`/${created._id}/subcategories`, "POST", { name: s });
+    }
+    setBusy(false);
+    onSaved(created);
   };
 
   return (
-    <div style={{ paddingTop: 56 }}>
-      <Navbar
-        title="Categories"
-        subtitle="Manage Categories"
-        breadcrumb={[
-          { label: "Dashboard", onClick: () => {} },
-          { label: "Categories" },
-        ]}
-      />
-
-      <div className="rw-page" style={{ maxWidth: 1000 }}>
-        {/* Summary cards (quick filters) */}
-        <StatCards
-          cards={[
-            {
-              key: "all",
-              label: "Categories",
-              value: categories.length,
-              sub: `${totalSubs} subcategories`,
-            },
-            {
-              key: "with_subs",
-              label: "With Subcategories",
-              value: withSubsCount,
-              accent: "#16A34A",
-            },
-            {
-              key: "empty",
-              label: "No Subcategories",
-              value: categories.length - withSubsCount,
-              accent: "#F59E0B",
-            },
-          ]}
-          active={subFilter}
-          onSelect={setSubFilter}
-        />
-
-        {/* Add Category */}
-        <div
-          className="rw-row"
-          style={{
-            marginBottom: 16,
-          }}
-        >
-          <input
-            type="text"
-            placeholder="New category name..."
-            value={newCategory}
-            onChange={(e) =>
-              setNewCategory(e.target.value)
-            }
-            style={inputStyle}
-          />
-
-          <button
-            onClick={handleAddCategory}
-            style={addBtn}
-          >
-            Add Category
-          </button>
-        </div>
-
-        {/* Search / filters */}
-        <FilterBar onClear={clearFilters} showClear={anyFilterSet}>
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="Search categories or subcategories…"
-          />
-        </FilterBar>
-        <ResultCount
-          shown={visibleCategories.length}
-          total={categories.length}
-          noun="categories"
-        />
-
-        {/* Categories */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 14,
-          }}
-        >
-          {visibleCategories.length === 0 && (
-            <div
-              style={{
-                padding: "32px 0",
-                textAlign: "center",
-                color: "#9CA3AF",
-                fontSize: 14,
-              }}
-            >
-              {categories.length === 0
-                ? "No categories yet"
-                : "No categories match the current filters"}
-            </div>
-          )}
-          {visibleCategories.map((cat) => (
-            <div
-              key={cat._id}
-              style={card}
-            >
-              {/* Header */}
-              <div
-                style={header}
-                onClick={() =>
-                  setExpandedId(
-                    expandedId === cat._id
-                      ? null
-                      : cat._id
-                  )
-                }
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 12,
-                    flex: "1 1 200px",
-                    minWidth: 0,
-                  }}
-                >
-                  <span>
-                    {expandedId === cat._id
-                      ? "▼"
-                      : "▶"}
-                  </span>
-
-                  {editingCategoryId === cat._id ? (
-                    <input
-                      autoFocus
-                      value={editingValue}
-                      onChange={(e) =>
-                        setEditingValue(
-                          e.target.value
-                        )
-                      }
-                      style={editInput}
-                    />
-                  ) : (
-                    <div style={{ minWidth: 0 }}>
-                      <span style={titleStyle}>
-                        {cat.name}
-                      </span>
-                      <span style={countBadge}>
-                        {subsOf(cat).length}
-                      </span>
-                      {matchingSubs(cat).length > 0 && (
-                        <div style={matchHint}>
-                          Matches:{" "}
-                          {matchingSubs(cat)
-                            .map((s) => s.name)
-                            .join(", ")}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 8,
-                    flexWrap: "wrap",
-                  }}
-                  onClick={(e) =>
-                    e.stopPropagation()
-                  }
-                >
-                  {editingCategoryId === cat._id ? (
-                    <>
-                      <button
-                        style={saveBtn}
-                        onClick={() =>
-                          handleRenameCategory(
-                            cat._id
-                          )
-                        }
-                      >
-                        Save
-                      </button>
-
-                      <button
-                        style={cancelBtn}
-                        onClick={() => {
-                          setEditingCategoryId(
-                            null
-                          );
-                          setEditingValue("");
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        style={editBtn}
-                        onClick={() => {
-                          setEditingCategoryId(
-                            cat._id
-                          );
-                          setEditingValue(
-                            cat.name
-                          );
-                        }}
-                      >
-                        Edit
-                      </button>
-
-                      <button
-                        style={deleteBtn}
-                        onClick={() =>
-                          handleDeleteCategory(
-                            cat._id
-                          )
-                        }
-                      >
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Subcategories */}
-              {expandedId === cat._id && (
-                <div style={body}>
-                  {(cat.subcategories || []).map(
-                    (sub) => (
-                      <div
-                        key={sub._id}
-                        style={subRow}
-                      >
-                        {editingSubcategoryId ===
-                        sub._id ? (
-                          <input
-                            autoFocus
-                            value={editingValue}
-                            onChange={(e) =>
-                              setEditingValue(
-                                e.target.value
-                              )
-                            }
-                            style={editInput}
-                          />
-                        ) : (
-                          <span
-                            style={{
-                              minWidth: 0,
-                              overflowWrap: "anywhere",
-                            }}
-                          >
-                            {sub.name}
-                          </span>
-                        )}
-
-                        <div
-                          style={{
-                            display: "flex",
-                            gap: 8,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          {editingSubcategoryId ===
-                          sub._id ? (
-                            <>
-                              <button
-                                style={saveBtn}
-                                onClick={() =>
-                                  handleRenameSubcategory(
-                                    cat._id,
-                                    sub._id
-                                  )
-                                }
-                              >
-                                Save
-                              </button>
-
-                              <button
-                                style={
-                                  cancelBtn
-                                }
-                                onClick={() => {
-                                  setEditingSubcategoryId(
-                                    null
-                                  );
-                                  setEditingValue(
-                                    ""
-                                  );
-                                }}
-                              >
-                                Cancel
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                style={
-                                  editBtn
-                                }
-                                onClick={() => {
-                                  setEditingSubcategoryId(
-                                    sub._id
-                                  );
-                                  setEditingValue(
-                                    sub.name
-                                  );
-                                }}
-                              >
-                                Edit
-                              </button>
-
-                              <button
-                                style={
-                                  deleteBtn
-                                }
-                                onClick={() =>
-                                  handleDeleteSubcategory(
-                                    cat._id,
-                                    sub._id
-                                  )
-                                }
-                              >
-                                Delete
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  )}
-
-                  {/* Add Subcategory */}
-                  <div
-                    className="rw-row"
-                    style={{
-                      marginTop: 14,
-                    }}
-                  >
-                    <input
-                      type="text"
-                      placeholder="New subcategory..."
-                      value={newSubcategory}
-                      onChange={(e) =>
-                        setNewSubcategory(
-                          e.target.value
-                        )
-                      }
-                      style={inputStyle}
-                    />
-
-                    <button
-                      style={addBtn}
-                      onClick={() =>
-                        handleAddSubcategory(
-                          cat._id
-                        )
-                      }
-                    >
-                      Add
-                    </button>
-                  </div>
-                </div>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 520 }}>
+      <div className="bo-field">
+        <label>Name<span className="req">*</span></label>
+        <input className="bo-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Software Licence" />
+      </div>
+      <div className="bo-field">
+        <label>Subcategories</label>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {subs.map((s, i) => (
+            <div key={i} style={{ display: "flex", gap: 8 }}>
+              <input className="bo-input" value={s} placeholder="Subcategory name" aria-label={`Subcategory ${i + 1}`}
+                onChange={(e) => setSubs((x) => x.map((v, j) => (j === i ? e.target.value : v)))} />
+              {subs.length > 1 && (
+                <button type="button" className="bo-secondary" aria-label="Remove" onClick={() => setSubs((x) => x.filter((_, j) => j !== i))}>×</button>
               )}
             </div>
           ))}
+          <button type="button" className="bo-secondary" style={{ alignSelf: "flex-start" }} onClick={() => setSubs((x) => [...x, ""])}>
+            <Icon name="plus" size={14} />Add Another
+          </button>
         </div>
+      </div>
+      {error && <div className="bo-err">{error}</div>}
+      <div className="bo-form-actions" style={{ borderTop: "1px solid var(--divider)", paddingTop: 20 }}>
+        <button type="button" className="bo-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Create Category"}</button>
+        <button type="button" className="bo-secondary" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
     </div>
   );
 }
 
-/* ───────────────────────────────────────────── */
-/* Styles */
-/* ───────────────────────────────────────────── */
+// ── Record page ───────────────────────────────────────────────────────────
+function CategoryRecord({ cat, items, loading, position, onPrev, onNext, onBack, onChanged, onDeleted, onOpenItem }) {
+  const [tab, setTab] = useState("subs");
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState("");
+  const [editingSub, setEditingSub] = useState(null); // subcategory _id
+  const [subName, setSubName] = useState("");
+  const [newSub, setNewSub] = useState("");
+  const [error, setError] = useState("");
 
-const card = {
-  border: "1px solid #E5E7EB",
-  borderRadius: 12,
-  overflow: "hidden",
-  background: "#fff",
-};
+  const panel = (actions) => (
+    <RecordPanel position={position} onPrev={onPrev} onNext={onNext} listName="Categories" onBack={onBack} recordName={cat ? cat.name : "Category"}>
+      {actions}
+    </RecordPanel>
+  );
+  if (!cat) {
+    return (
+      <>
+        {panel()}
+        <div className="bo-sheet-ground">
+          <article className="bo-sheet">
+            <p style={{ margin: 0, color: "var(--ink-muted)" }}>{loading ? "Loading category…" : "This category doesn't exist or was deleted."}</p>
+          </article>
+        </div>
+      </>
+    );
+  }
 
-const header = {
-  padding: "16px 18px",
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: 10,
-  background: "#F9FAFB",
-  cursor: "pointer",
-};
+  const run = async (call, after) => {
+    setError("");
+    const r = await call();
+    if (!r.ok) return setError(r.data.message || "Could not save");
+    after?.();
+    onChanged();
+  };
+  const rename = () => name.trim() && run(() => api(`/${cat._id}`, "PUT", { name: name.trim() }), () => setRenaming(false));
+  const remove = async () => {
+    const warn = items.length ? ` ${items.length} item${items.length === 1 ? " still uses" : "s still use"} it.` : "";
+    if (!window.confirm(`Delete ${cat.name}?${warn}`)) return;
+    const r = await api(`/${cat._id}`, "DELETE");
+    if (r.ok) onDeleted(); else setError(r.data.message || "Could not delete the category");
+  };
+  const addSub = () => newSub.trim() && run(() => api(`/${cat._id}/subcategories`, "POST", { name: newSub.trim() }), () => setNewSub(""));
+  const renameSub = (id) => subName.trim() && run(() => api(`/${cat._id}/subcategories/${id}`, "PUT", { name: subName.trim() }), () => setEditingSub(null));
+  const removeSub = (s) => window.confirm(`Delete the subcategory ${s.name}?`) && run(() => api(`/${cat._id}/subcategories/${s._id}`, "DELETE"));
 
-const body = {
-  padding: 16,
-};
+  const subs = subsOf(cat);
+  const itemCount = (s) => items.filter((i) => i.subcategory === s.name).length;
 
-const titleStyle = {
-  fontSize: 15,
-  fontWeight: 600,
-  color: "#111827",
-  overflowWrap: "anywhere",
-};
+  return (
+    <>
+      {panel(
+        <>
+          <div><button className="bo-primary" type="button" onClick={() => { setRenaming(true); setName(cat.name); }}>Rename</button></div>
+          <div className="bo-segs">
+            <ActionMenu seg items={[{ label: "Delete", onClick: remove, danger: true }]} />
+          </div>
+          <span />
+        </>
+      )}
+      <div className="bo-sheet-ground">
+        <article className="bo-sheet">
+          <div className="bo-rec-head">
+            <div style={{ minWidth: 0, flex: "1 1 360px" }}>
+              {renaming ? (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", margin: "4px 0 6px", flexWrap: "wrap" }}>
+                  <input className="bo-input" autoFocus value={name} onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") setRenaming(false); }}
+                    style={{ maxWidth: 360, fontSize: 18 }} aria-label="Category name" />
+                  <button className="bo-primary" type="button" onClick={rename} disabled={!name.trim()}>Save</button>
+                  <button className="bo-secondary" type="button" onClick={() => setRenaming(false)}>Cancel</button>
+                </div>
+              ) : (
+                <h2 className="bo-rec-name">{cat.name}</h2>
+              )}
+              <span style={{ display: "inline-flex", gap: 6 }}>
+                <Pill tone={subs.length ? "success" : "warning"}>{subs.length ? "With Subcategories" : "No Subcategories"}</Pill>
+              </span>
+            </div>
+            <div className="bo-stats">
+              <div className="bo-stat"><span><b>{subs.length}</b>Subcategories</span></div>
+              <div className="bo-stat"><span><b>{items.length}</b>Active Items</span></div>
+            </div>
+          </div>
 
-const countBadge = {
-  marginLeft: 8,
-  padding: "1px 8px",
-  borderRadius: 10,
-  background: "#E5E7EB",
-  color: "#374151",
-  fontSize: 11,
-  fontWeight: 700,
-};
+          {error && <div className="bo-callout danger"><b>Not Saved</b><div>{error}</div></div>}
 
-const matchHint = {
-  fontSize: 12,
-  color: "#6B7280",
-  marginTop: 3,
-  overflowWrap: "anywhere",
-};
+          <div className="bo-tabs" role="tablist">
+            {[["subs", `Subcategories (${subs.length})`], ["items", `Items (${items.length})`]].map(([k, label]) => (
+              <button key={k} className="bo-tab" role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
+            ))}
+          </div>
 
-const subRow = {
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: 8,
-  padding: "10px 12px",
-  background: "#F9FAFB",
-  borderRadius: 8,
-  marginBottom: 8,
-};
+          {tab === "subs" && (
+            <div role="tabpanel" style={{ paddingTop: 20 }}>
+              <div className="bo-table-wrap" style={{ border: "1px solid var(--divider)", borderRadius: 6 }}>
+                <table className="bo-table">
+                  <thead><tr><th className="bo-th">Subcategory</th><th className="bo-th bo-num">Active Items</th><th className="bo-th" style={{ width: 200 }} /></tr></thead>
+                  <tbody>
+                    {subs.map((s) => (
+                      <tr key={s._id} className="bo-row" style={{ cursor: "default" }}>
+                        <td className="bo-td">
+                          {editingSub === s._id ? (
+                            <input className="bo-input" autoFocus value={subName} onChange={(e) => setSubName(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") renameSub(s._id); if (e.key === "Escape") setEditingSub(null); }}
+                              aria-label="Subcategory name" style={{ maxWidth: 320 }} />
+                          ) : s.name}
+                        </td>
+                        <td className="bo-td bo-num">{itemCount(s)}</td>
+                        <td className="bo-td" style={{ textAlign: "right" }}>
+                          <span style={{ display: "inline-flex", gap: 6 }}>
+                            {editingSub === s._id ? (
+                              <>
+                                <button className="bo-primary" type="button" style={{ height: 28 }} onClick={() => renameSub(s._id)}>Save</button>
+                                <button className="bo-secondary" type="button" style={{ height: 28 }} onClick={() => setEditingSub(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <>
+                                <button className="bo-secondary" type="button" style={{ height: 28 }} onClick={() => { setEditingSub(s._id); setSubName(s.name); }}>Rename</button>
+                                <button className="bo-secondary bo-danger-btn" type="button" style={{ height: 28 }} onClick={() => removeSub(s)}>Delete</button>
+                              </>
+                            )}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {!subs.length && <tr><td colSpan={3} className="bo-empty-row">No subcategories yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, maxWidth: 520 }}>
+                <input className="bo-input" value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder="New subcategory name"
+                  aria-label="New subcategory" onKeyDown={(e) => { if (e.key === "Enter") addSub(); }} />
+                <button className="bo-secondary" type="button" onClick={addSub} disabled={!newSub.trim()}>
+                  <Icon name="plus" size={14} />Add Another
+                </button>
+              </div>
+            </div>
+          )}
 
-const inputStyle = {
-  flex: 1,
-  padding: "10px 14px",
-  border: "1px solid #D1D5DB",
-  borderRadius: 8,
-  fontSize: 14,
-  outline: "none",
-  minWidth: 0,
-  boxSizing: "border-box",
-};
-
-const editInput = {
-  flex: "1 1 160px",
-  minWidth: 0,
-  boxSizing: "border-box",
-  padding: "8px 10px",
-  border: "1px solid #1976d2",
-  borderRadius: 6,
-  fontSize: 14,
-  outline: "none",
-};
-
-const addBtn = {
-  padding: "10px 18px",
-  border: "none",
-  borderRadius: 8,
-  background: "#1976d2",
-  color: "#fff",
-  fontWeight: 600,
-  cursor: "pointer",
-};
-
-const editBtn = {
-  padding: "6px 12px",
-  border: "1px solid #E5E7EB",
-  borderRadius: 6,
-  background: "#fff",
-  cursor: "pointer",
-};
-
-const deleteBtn = {
-  padding: "6px 12px",
-  border: "1px solid #FECACA",
-  borderRadius: 6,
-  background: "#FEE2E2",
-  color: "#DC2626",
-  cursor: "pointer",
-};
-
-const saveBtn = {
-  padding: "6px 12px",
-  border: "none",
-  borderRadius: 6,
-  background: "#1976d2",
-  color: "#fff",
-  cursor: "pointer",
-};
-
-const cancelBtn = {
-  padding: "6px 12px",
-  border: "1px solid #E5E7EB",
-  borderRadius: 6,
-  background: "#fff",
-  cursor: "pointer",
-};
+          {tab === "items" && (
+            <div role="tabpanel" style={{ paddingTop: 20 }}>
+              <div className="bo-table-wrap" style={{ border: "1px solid var(--divider)", borderRadius: 6 }}>
+                <table className="bo-table">
+                  <thead><tr>{["Item ID", "Item", "Subcategory", "Renewer"].map((h) => <th key={h} className="bo-th">{h}</th>)}</tr></thead>
+                  <tbody>
+                    {items.map((i) => (
+                      <tr key={i.item_id} className="bo-row" onClick={() => onOpenItem(i.item_id)}>
+                        <td className="bo-td"><span className="bo-strong">{i.item_id}</span></td>
+                        <td className="bo-td">{i.item_name}</td>
+                        <td className="bo-td">{i.subcategory || <span className="bo-dash">—</span>}</td>
+                        <td className="bo-td">{i.renewer_name || i.emp_name || <span className="bo-dash">—</span>}</td>
+                      </tr>
+                    ))}
+                    {!items.length && <tr><td colSpan={4} className="bo-empty-row">No active items use this category.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </article>
+      </div>
+    </>
+  );
+}

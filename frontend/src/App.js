@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   BrowserRouter,
   Routes,
@@ -11,7 +11,6 @@ import {
 import Sidebar from "./components/sidebar";
 
 import Dashboard from "./pages/dashboard";
-import UpdateForm from "./pages/updateform";
 import RenewalEventsPage from "./pages/Renewaleventspage";
 
 import CategoriesPage from "./pages/categories";
@@ -37,7 +36,6 @@ function AppContent() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [toast, setToast] = useState(null);
 
   // /sso-callback and /sso-logout must render outside AuthGate: the callback
   // is what completes login (gating it would loop), and the logout page runs
@@ -51,17 +49,6 @@ function AppContent() {
       </Routes>
     );
   }
-
-  const showToast = (
-    msg,
-    type = "success"
-  ) => {
-    setToast({ msg, type });
-
-    setTimeout(() => {
-      setToast(null);
-    }, 3000);
-  };
 
   return (
     <AuthGate>
@@ -96,43 +83,13 @@ function AppContent() {
             path="/updaterenewal"
             element={
               <RequireAccess check={canAccessRenewalsArea}>
-                <RenewalEventsPage
-                  onRecord={() =>
-                    navigate(
-                      "/updaterenewal/record"
-                    )
-                  }
-                  onBack={() =>
-                    navigate("/")
-                  }
-                />
+                <RenewalEventsPage />
               </RequireAccess>
             }
           />
 
-          <Route
-            path="/updaterenewal/record"
-            element={
-              <RequireAccess check={canAccessRenewalsArea}>
-                <UpdateForm
-                  onSave={(data) => {
-                    showToast(
-                      `Event ${data.event_id} recorded!`
-                    );
-
-                    navigate(
-                      "/updaterenewal"
-                    );
-                  }}
-                  onCancel={() =>
-                    navigate(
-                      "/updaterenewal"
-                    )
-                  }
-                />
-              </RequireAccess>
-            }
-          />
+          {/* Recording a renewal happens inside Renewals Records now. */}
+          <Route path="/updaterenewal/record" element={<Navigate to="/updaterenewal?new=1" replace />} />
 
           <Route
             path="/categories"
@@ -171,52 +128,6 @@ function AppContent() {
         </Routes>
       </main>
 
-      {toast && (
-        <div
-          style={{
-            position: "fixed",
-            bottom: 24,
-            right: 24,
-            maxWidth: "calc(100vw - 48px)",
-            zIndex: 9999,
-
-            background:
-              toast.type ===
-              "success"
-                ? "#111827"
-                : "#EF4444",
-
-            color: "#fff",
-
-            padding: "12px 20px",
-
-            borderRadius: 10,
-
-            fontSize: 14,
-            fontWeight: 600,
-
-            boxShadow:
-              "0 4px 20px rgba(0,0,0,0.18)",
-
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-
-            animation:
-              "toastIn 0.2s ease",
-          }}
-        >
-          <span>
-            {toast.type ===
-            "success"
-              ? "✓"
-              : "✗"}
-          </span>
-
-          {toast.msg}
-        </div>
-      )}
-
       <style>{`
         * {
           box-sizing: border-box;
@@ -225,10 +136,10 @@ function AppContent() {
         input:focus,
         select:focus,
         textarea:focus {
-          border-color: #1976d2 !important;
+          border-color: var(--lime-600, #aebf4c) !important;
 
           box-shadow:
-            0 0 0 3px #1976d240 !important;
+            0 0 0 3px rgba(194, 212, 94, 0.35) !important;
         }
 
         ::-webkit-scrollbar {
@@ -245,17 +156,6 @@ function AppContent() {
           background: transparent;
         }
 
-        @keyframes toastIn {
-          from {
-            transform: translateY(10px);
-            opacity: 0;
-          }
-
-          to {
-            transform: translateY(0);
-            opacity: 1;
-          }
-        }
       `}</style>
     </AuthGate>
   );
