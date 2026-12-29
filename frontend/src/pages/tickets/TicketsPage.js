@@ -82,7 +82,8 @@ const byDefaultKey = (a, b) => { const x = defaultKey(a), y = defaultKey(b); ret
 // ── KPI chips (quick filters next to the title) ───────────────────────────
 const KPIS = [
   { key: "all", label: "Total", tone: "", test: () => true },
-  { key: "pending", label: "Pending", tone: "info", test: (t) => PENDING_STATUSES.includes(t.status) },
+  // Pending = open and not yet overdue, so each open ticket is in exactly one chip.
+  { key: "pending", label: "Pending", tone: "info", test: (t) => PENDING_STATUSES.includes(t.status) && timeliness(t).key !== "overdue" },
   { key: "overdue", label: "Overdue", tone: "danger", test: (t) => timeliness(t).key === "overdue" },
   { key: "inTime", label: "Closed In Time", tone: "success", test: (t) => timeliness(t).key === "inTime" },
   { key: "late", label: "Closed Late", tone: "warning", test: (t) => timeliness(t).key === "late" },

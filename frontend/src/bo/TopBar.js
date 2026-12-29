@@ -5,7 +5,7 @@ import { useLayout } from "../context/LayoutContext";
 import Icon from "./icons";
 
 // The dashboard name in the top bar, like "HR Dashboard" in HR-Forms.
-export const DASHBOARD_NAME = "RMS Dashboard";
+export const DASHBOARD_NAME = "Admin Dashboard";
 
 const initials = (name) =>
   (name || "?").trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();

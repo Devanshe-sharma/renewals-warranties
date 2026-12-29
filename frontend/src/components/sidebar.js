@@ -61,7 +61,7 @@ export default function Sidebar() {
             </Link>
           ))}
         </nav>
-        <div className="bo-side-foot">Brisk Olive · RMS</div>
+        <div className="bo-side-foot">Brisk Olive · Admin</div>
       </aside>
     </Drawer>
   );
